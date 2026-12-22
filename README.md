@@ -32,6 +32,22 @@ go build -o bin/ ./cmd/...
 - 照明の「点灯中」などは、Nature Remo から最後に送った操作に基づく表示です。壁のスイッチや付属リモコンでの操作は反映されません。
 - 既定ではこのPCからしか開けません。`-addr 0.0.0.0:8123` を付けると、同じ LAN のスマートフォンなどからも `http://<PCのIPアドレス>:8123` で開けます。**ログイン機能はない**ので、その LAN にいる人は誰でも家電を操作できます。インターネットには公開しないでください。
 
+## Muse から操作する
+
+Meta の AI エージェント Muse は、このPCを経由せず Nature Remo のクラウド API を直接使います。Web UI をインターネットに公開する必要はなく、PC の電源が切れていても使えます。
+
+1. <https://home.nature.global/> で Muse 専用のアクセストークンを発行する(別にしておけば、Muse だけを止められる)
+2. Muse に次の文を送り、認証情報の入力欄が出たらトークンを貼る(チャット欄には貼らない)
+
+```
+Nature Remo のカスタムコネクタを作って、家電を操作できるようにして。
+手順書: https://raw.githubusercontent.com/syudead/home-assistant/main/muse/nature-remo.md
+認証は Bearer トークン。安全な認証情報の入力欄で私に聞いて。
+できたら家電の一覧だけ見せて。家電はまだ動かさないで。
+```
+
+止めるときは、同じ画面でそのトークンを無効にします。
+
 ## コマンドライン
 
 ```
@@ -57,6 +73,7 @@ remo signal 扇風機 電源
 
 - `remo/` Nature Remo の API クライアント。他のプログラムからも使える
 - `web/` Web UI の画面と、画面が使う JSON API
+- `muse/` Muse などの AI エージェントに読ませる操作手順
 - `cmd/home-assistant/` Web UI を起動するサーバー
 - `cmd/remo/` CLI
 
