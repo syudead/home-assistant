@@ -27,7 +27,16 @@ type Appliance struct {
 }
 
 type ButtonSet struct {
-	Buttons []Button `json:"buttons"`
+	Buttons []Button    `json:"buttons"`
+	State   *LightState `json:"state,omitempty"` // 照明だけが使う
+}
+
+// LightState は最後に送った操作から Nature 側が推定した状態です。
+// 赤外線は一方通行なので、実際の照明の状態とは限りません。
+type LightState struct {
+	Power      string `json:"power"` // "on" か "off"
+	Brightness string `json:"brightness"`
+	LastButton string `json:"last_button"`
 }
 
 type Button struct {

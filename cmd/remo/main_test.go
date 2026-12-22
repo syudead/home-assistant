@@ -139,7 +139,7 @@ func TestAPIErrors(t *testing.T) {
 		}))
 		c := remo.New("tok")
 		c.BaseURL = srv.URL
-		err := c.PressLight(context.Background(), "x", "on")
+		_, err := c.PressLight(context.Background(), "x", "on")
 		srv.Close()
 		if err == nil || !strings.Contains(err.Error(), want) || calls != 1 {
 			t.Errorf("%d: err = %v, calls = %d", status, err, calls)

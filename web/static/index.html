@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>家電の操作</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>家電の操作</h1>
+  <p id="updated"></p>
+  <button id="refresh" type="button">更新</button>
+</header>
+<p id="error" role="alert" hidden></p>
+<main>
+  <section id="sensors" aria-label="部屋の状態"></section>
+  <section id="appliances" aria-label="家電"><p class="empty">読み込んでいます…</p></section>
+</main>
+<div id="toast" role="status"></div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -54,12 +54,14 @@ func (e *APIError) Error() string {
 
 func (c *Client) Devices(ctx context.Context) ([]Device, error) {
 	var out []Device
-	return out, c.do(ctx, http.MethodGet, "/1/devices", nil, &out)
+	err := c.do(ctx, http.MethodGet, "/1/devices", nil, &out)
+	return out, err
 }
 
 func (c *Client) Appliances(ctx context.Context) ([]Appliance, error) {
 	var out []Appliance
-	return out, c.do(ctx, http.MethodGet, "/1/appliances", nil, &out)
+	err := c.do(ctx, http.MethodGet, "/1/appliances", nil, &out)
+	return out, err
 }
 
 // SetAircon は現在の設定に change を重ねて送信します。
@@ -70,11 +72,15 @@ func (c *Client) SetAircon(ctx context.Context, a Appliance, change AirconChange
 	if err != nil {
 		return out, err
 	}
-	return out, c.do(ctx, http.MethodPost, appliancePath(a.ID, "aircon_settings"), form, &out)
+	err = c.do(ctx, http.MethodPost, appliancePath(a.ID, "aircon_settings"), form, &out)
+	return out, err
 }
 
-func (c *Client) PressLight(ctx context.Context, applianceID, button string) error {
-	return c.do(ctx, http.MethodPost, appliancePath(applianceID, "light"), url.Values{"button": {button}}, nil)
+// PressLight は送信後に Nature 側が推定した照明の状態を返します。
+func (c *Client) PressLight(ctx context.Context, applianceID, button string) (LightState, error) {
+	var out LightState
+	err := c.do(ctx, http.MethodPost, appliancePath(applianceID, "light"), url.Values{"button": {button}}, &out)
+	return out, err
 }
 
 func (c *Client) PressTV(ctx context.Context, applianceID, button string) error {
