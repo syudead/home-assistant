@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"remo-poc/remo"
+	"github.com/syudead/home-assistant/remo"
 )
 
 const appliancesJSON = `[

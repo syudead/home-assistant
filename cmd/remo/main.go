@@ -1,4 +1,4 @@
-// remo-poc は Nature Remo をコマンドラインから操作する POC です。
+// remo は Nature Remo をコマンドラインから操作します。
 package main
 
 import (
@@ -12,18 +12,18 @@ import (
 	"slices"
 	"strings"
 
-	"remo-poc/remo"
+	"github.com/syudead/home-assistant/remo"
 )
 
 const usage = `使い方:
-  remo-poc devices                      Remo 本体とセンサー値を表示
-  remo-poc appliances                   家電と、使えるボタン・信号を表示
-  remo-poc aircon <家電> [オプション]   エアコンを操作 (停止中なら電源が入る)
+  remo devices                      Remo 本体とセンサー値を表示
+  remo appliances                   家電と、使えるボタン・信号を表示
+  remo aircon <家電> [オプション]   エアコンを操作 (停止中なら電源が入る)
       -mode warm  -temp 22  -vol auto  -dir auto  -dirh auto
       -off        停止
-  remo-poc light  <家電> <ボタン>       照明のボタンを押す
-  remo-poc tv     <家電> <ボタン>       テレビのボタンを押す
-  remo-poc signal <家電> <信号>         学習済みの赤外線信号を送る
+  remo light  <家電> <ボタン>       照明のボタンを押す
+  remo tv     <家電> <ボタン>       テレビのボタンを押す
+  remo signal <家電> <信号>         学習済みの赤外線信号を送る
 
 <家電> と <信号> は名前か ID で指定します。
 環境変数 NATURE_REMO_TOKEN にアクセストークンを設定してください。
@@ -116,7 +116,7 @@ func showAppliances(ctx context.Context, c *remo.Client, w io.Writer) error {
 
 func aircon(ctx context.Context, c *remo.Client, args []string, w io.Writer) error {
 	if len(args) < 2 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("家電と変更内容を指定してください。例: remo-poc aircon エアコン -temp 22")
+		return fmt.Errorf("家電と変更内容を指定してください。例: remo aircon エアコン -temp 22")
 	}
 	var ch remo.AirconChange
 	fs := flag.NewFlagSet("aircon", flag.ContinueOnError)
@@ -148,7 +148,7 @@ func aircon(ctx context.Context, c *remo.Client, args []string, w io.Writer) err
 
 func press(ctx context.Context, c *remo.Client, kind string, args []string, w io.Writer) error {
 	if len(args) != 2 {
-		return fmt.Errorf("家電とボタン(信号)を1つずつ指定してください。一覧は remo-poc appliances で確認できます")
+		return fmt.Errorf("家電とボタン(信号)を1つずつ指定してください。一覧は remo appliances で確認できます")
 	}
 	a, err := findAppliance(ctx, c, args[0])
 	if err != nil {

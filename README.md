@@ -1,6 +1,8 @@
-# remo-poc
+# home-assistant
 
-Nature Remo を [Cloud API](https://developer.nature.global/) 経由で操作する Go 製 CLI の POC です。標準ライブラリだけで動きます。
+家電を操作するソフトウェアです。Go で書いています。
+
+今あるのは、[Nature Remo](https://developer.nature.global/) を Cloud API 経由で操作する部分です。標準ライブラリだけで動きます。
 
 ## 準備
 
@@ -11,27 +13,27 @@ Nature Remo を [Cloud API](https://developer.nature.global/) 経由で操作す
 ```powershell
 # PowerShell
 $env:NATURE_REMO_TOKEN = "発行したトークン"
-go build
-.\remo-poc appliances
+go build -o bin/ ./cmd/remo
+.\bin\remo appliances
 ```
 
 ```sh
 # macOS / Linux
 export NATURE_REMO_TOKEN="発行したトークン"
-go build
-./remo-poc appliances
+go build -o bin/ ./cmd/remo
+./bin/remo appliances
 ```
 
 ## 使い方
 
 ```
-remo-poc devices                           本体とセンサー値
-remo-poc appliances                        家電と、使えるボタン・信号の一覧
-remo-poc aircon エアコン -mode warm -temp 22
-remo-poc aircon エアコン -off
-remo-poc light 照明 on
-remo-poc tv テレビ power
-remo-poc signal 扇風機 電源
+remo devices                           本体とセンサー値
+remo appliances                        家電と、使えるボタン・信号の一覧
+remo aircon エアコン -mode warm -temp 22
+remo aircon エアコン -off
+remo light 照明 on
+remo tv テレビ power
+remo signal 扇風機 電源
 ```
 
 家電の名前は Nature Remo アプリで付けた名前です。ボタン名は機種ごとに違うので `appliances` で確認してください。
@@ -45,6 +47,5 @@ remo-poc signal 扇風機 電源
 
 ## 構成
 
-- `remo/` API クライアント。他のプログラムからも使える
-- `main.go` CLI
-- `main_test.go` モックサーバーを使ったテスト(`go test ./...`)
+- `remo/` Nature Remo の API クライアント。他のプログラムからも使える
+- `cmd/remo/` 上のクライアントを使う CLI と、モックサーバーを使ったテスト(`go test ./...`)
