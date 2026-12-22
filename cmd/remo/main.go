@@ -168,7 +168,11 @@ func press(ctx context.Context, c *remo.Client, kind string, args []string, w io
 		return err
 	}
 
-	set, send := a.Light, c.PressLight
+	set := a.Light
+	send := func(ctx context.Context, id, button string) error {
+		_, err := c.PressLight(ctx, id, button)
+		return err
+	}
 	if kind == "tv" {
 		set, send = a.TV, c.PressTV
 	}

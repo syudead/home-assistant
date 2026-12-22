@@ -2,7 +2,7 @@
 
 家電を操作するソフトウェアです。Go で書いています。
 
-今あるのは、[Nature Remo](https://developer.nature.global/) を Cloud API 経由で操作する部分です。標準ライブラリだけで動きます。
+[Nature Remo](https://developer.nature.global/) に登録した家電を、ブラウザの画面(Web UI)かコマンドラインから操作できます。標準ライブラリだけで動きます。
 
 ## 準備
 
@@ -13,18 +13,26 @@
 ```powershell
 # PowerShell
 $env:NATURE_REMO_TOKEN = "発行したトークン"
-go build -o bin/ ./cmd/remo
-.\bin\remo appliances
+go build -o bin/ ./cmd/...
+.\bin\home-assistant
 ```
 
 ```sh
 # macOS / Linux
 export NATURE_REMO_TOKEN="発行したトークン"
-go build -o bin/ ./cmd/remo
-./bin/remo appliances
+go build -o bin/ ./cmd/...
+./bin/home-assistant
 ```
 
-## 使い方
+## Web UI
+
+`home-assistant` を起動して <http://localhost:8123> を開きます。家電とボタンは Nature Remo から取得して表示するので、設定は要りません。
+
+- エアコンの変更は、最後に押してから約1秒後にまとめて送ります。停止中の変更は「運転を開始」を押すまで送りません。
+- 照明の「点灯中」などは、Nature Remo から最後に送った操作に基づく表示です。壁のスイッチや付属リモコンでの操作は反映されません。
+- 既定ではこのPCからしか開けません。`-addr 0.0.0.0:8123` を付けると、同じ LAN のスマートフォンなどからも `http://<PCのIPアドレス>:8123` で開けます。**ログイン機能はない**ので、その LAN にいる人は誰でも家電を操作できます。インターネットには公開しないでください。
+
+## コマンドライン
 
 ```
 remo devices                           本体とセンサー値
@@ -41,11 +49,15 @@ remo signal 扇風機 電源
 ## 注意
 
 - `aircon` は `-off` を付けない限り、停止中のエアコンの電源を入れます。
-- API の上限は5分間に30リクエストです。操作コマンドは一覧取得と送信で2リクエスト使います。
+- API の上限は5分間に30リクエストです。CLI の操作コマンドは一覧取得と送信で2リクエスト使います。Web UI は状態を1分間使い回し、開いたままでも5分間に約10リクエストに抑えます。
 - 赤外線は一方通行なので、「送信しました」は家電が実際に動いたことを保証しません。
 - 失敗しても自動で再送しません(トグル式ボタンの二重押しを防ぐため)。
 
 ## 構成
 
 - `remo/` Nature Remo の API クライアント。他のプログラムからも使える
-- `cmd/remo/` 上のクライアントを使う CLI と、モックサーバーを使ったテスト(`go test ./...`)
+- `web/` Web UI の画面と、画面が使う JSON API
+- `cmd/home-assistant/` Web UI を起動するサーバー
+- `cmd/remo/` CLI
+
+テストはモックサーバーを使うので、家電は動きません(`go test ./...`)。
