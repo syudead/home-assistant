@@ -2,7 +2,7 @@
 
 家電を操作するソフトウェアです。Go で書いています。
 
-[Nature Remo](https://developer.nature.global/) に登録した家電を、ブラウザの画面(Web UI)かコマンドラインから操作できます。標準ライブラリだけで動きます。
+家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。今つなげるのは [Nature Remo](https://developer.nature.global/) に登録した家電です。標準ライブラリだけで動きます。
 
 ## 準備
 
@@ -26,10 +26,11 @@ go build -o bin/ ./cmd/...
 
 ## Web UI
 
-`home-assistant` を起動して <http://localhost:8123> を開きます。家電とボタンは Nature Remo から取得して表示するので、設定は要りません。
+`home-assistant` を起動して <http://localhost:8123> を開きます。機器とできることは連携先から取得して表示するので、画面の設定は要りません。
 
-- エアコンの変更は、最後に押してから約1秒後にまとめて送ります。停止中の変更は「運転を開始」を押すまで送りません。
-- 照明の「点灯中」などは、Nature Remo から最後に送った操作に基づく表示です。壁のスイッチや付属リモコンでの操作は反映されません。
+- 温度調整の変更は、最後に押してから約1秒後にまとめて送ります。停止中の変更は「運転を開始」を押すまで送りません。
+- 「(推定)」は、最後に送った操作に基づく表示です。Nature Remo の家電では、壁のスイッチや付属リモコンでの操作は反映されません。
+- ある連携先が不調でも、他の機器は操作できます。
 - 既定ではこのPCからしか開けません。`-addr 0.0.0.0:8123` を付けると、同じ LAN のスマートフォンなどからも `http://<PCのIPアドレス>:8123` で開けます。**ログイン機能はない**ので、その LAN にいる人は誰でも家電を操作できます。インターネットには公開しないでください。
 
 ## 外出先から使う(Tailscale)
@@ -65,30 +66,38 @@ Nature Remo のカスタムコネクタを作って、家電を操作できる�
 ## コマンドライン
 
 ```
-remo devices                           本体とセンサー値
-remo appliances                        家電と、使えるボタン・信号の一覧
-remo aircon エアコン -mode warm -temp 22
-remo aircon エアコン -off
-remo light 照明 on
-remo tv テレビ power
-remo signal 扇風機 電源
+homectl list                                機器と、状態・できること・測定値
+homectl power 照明 on
+homectl climate エアコン -mode heat -temp 22
+homectl power エアコン off
+homectl brightness ランプ 40
+homectl press テレビ 電源
 ```
 
-家電の名前は Nature Remo アプリで付けた名前です。ボタン名は機種ごとに違うので `appliances` で確認してください。
+機器、ボタン、設定の値は、`list` に出る名前か ID で指定します。
 
 ## 注意
 
-- `aircon` は `-off` を付けない限り、停止中のエアコンの電源を入れます。
-- API の上限は5分間に30リクエストです。CLI の操作コマンドは一覧取得と送信で2リクエスト使います。Web UI は状態を1分間使い回し、開いたままでも5分間に約10リクエストに抑えます。
+- `homectl climate` は、停止中の機器の電源を入れます。
+- Nature Remo の API の上限は5分間に30リクエストです。CLI の操作コマンドは一覧取得と送信で3リクエスト使います。Web UI は状態を1分間使い回し、開いたままでも5分間に約10リクエストに抑えます。
 - 赤外線は一方通行なので、「送信しました」は家電が実際に動いたことを保証しません。
 - 失敗しても自動で再送しません(トグル式ボタンの二重押しを防ぐため)。
 
 ## 構成
 
-- `remo/` Nature Remo の API クライアント。他のプログラムからも使える
+- `device/` 共通の家電操作 I/F。機器を「できること」(電源、温度調整、明るさ、ボタン、測定値)の組み合わせで表す
+- `remo/` Nature Remo の API クライアントと、共通 I/F につなぐ連携部
+- `integrations/` 使う連携部を環境変数から組み立てる
 - `web/` Web UI の画面と、画面が使う JSON API
-- `muse/` Muse などの AI エージェントに読ませる操作手順
 - `cmd/home-assistant/` Web UI を起動するサーバー
-- `cmd/remo/` CLI
+- `cmd/homectl/` CLI
+- `muse/` Muse などの AI エージェントに読ませる操作手順
 
-テストはモックサーバーを使うので、家電は動きません(`go test ./...`)。
+### 機器を足すとき
+
+1. `device.Integration`(一覧と状態を返す `Devices`、操作を送る `Send`)を実装したパッケージを作る
+2. `integrations/integrations.go` に加える
+
+Web UI と CLI は変えません。`device/devicetest` に模擬の実装があります。
+
+テストは模擬の機器とサーバーを使うので、家電は動きません(`go test ./...`)。
