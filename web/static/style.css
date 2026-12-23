@@ -10,8 +10,6 @@
   --danger: #a32d1f;
   --warm: #b4470f;
   --cool: #1c639c;
-  --lamp: #f3cf6b;
-  --on-lamp: #33270a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -71,6 +69,7 @@ button[aria-pressed="true"], .primary { background: var(--accent); color: var(--
   border-radius: 10px;
   color: var(--danger);
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 #sensors { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 20px 0; }
@@ -79,7 +78,7 @@ button[aria-pressed="true"], .primary { background: var(--accent); color: var(--
 .sensor span { color: var(--muted); }
 .sensor b { color: var(--ink); font-size: 1.375rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
-#appliances {
+#devices {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   align-items: start;
@@ -108,24 +107,26 @@ button[aria-pressed="true"], .primary { background: var(--accent); color: var(--
 .temp button { width: 60px; height: 60px; border-radius: 50%; font-size: 1.625rem; line-height: 1; }
 .temp output { font-size: 3.5rem; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .temp output small { font-size: 1.25rem; }
-.running[data-mode="warm"] .temp output { color: var(--warm); }
+.running[data-mode="heat"] .temp output { color: var(--warm); }
 .running[data-mode="cool"] .temp output { color: var(--cool); }
 .stopped .temp output { color: var(--muted); }
 
 .field { display: grid; grid-template-columns: 5.5em 1fr; align-items: center; }
 .field span { color: var(--muted); font-size: .875rem; }
 
-.lamp-on[aria-pressed="true"] { background: var(--lamp); color: var(--on-lamp); }
+.dimmer { grid-template-columns: 5.5em 1fr 3em; }
+.dimmer input { width: 100%; min-height: 44px; margin: 0; accent-color: var(--accent); }
+.dimmer output { text-align: right; font-variant-numeric: tabular-nums; }
 .big button { min-height: 60px; font-size: 1.0625rem; }
 
 .rockers { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .pad { display: grid; grid-template-columns: repeat(3, minmax(0, 64px)); justify-content: center; gap: 6px; }
 .pad button { min-height: 52px; }
-.pad [data-button="up"] { grid-area: 1 / 2; }
-.pad [data-button="left"] { grid-area: 2 / 1; }
-.pad [data-button="ok"] { grid-area: 2 / 2; }
-.pad [data-button="right"] { grid-area: 2 / 3; }
-.pad [data-button="down"] { grid-area: 3 / 2; }
+.pad [data-role="up"] { grid-area: 1 / 2; }
+.pad [data-role="left"] { grid-area: 2 / 1; }
+.pad [data-role="ok"] { grid-area: 2 / 2; }
+.pad [data-role="right"] { grid-area: 2 / 3; }
+.pad [data-role="down"] { grid-area: 3 / 2; }
 
 details { border-top: 1px solid var(--line); padding-top: 4px; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); }

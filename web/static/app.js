@@ -1,37 +1,23 @@
 const POLL_MS = 60_000;
 // ＋/− を続けて押したとき、最後の値だけを1回で送るための待ち時間。
-const AIRCON_DELAY_MS = 800;
+const CLIMATE_DELAY_MS = 800;
 
-const MODES = { warm: "暖房", cool: "冷房", dry: "除湿", blow: "送風", auto: "自動" };
-const VALUES = { auto: "自動", swing: "スイング", still: "停止" };
-const LIGHT = {
-  on: "点灯", off: "消灯", "on-100": "全灯", "on-favorite": "お気に入り", night: "常夜灯", onoff: "点灯/消灯",
-  "bright-up": "明るく", "bright-down": "暗く", "colortemp-up": "白く", "colortemp-down": "暖かく",
-};
-const TV = {
-  power: "電源", "select-input-src": "入力切替", mute: "消音",
-  "vol-up": "＋", "vol-down": "−", "ch-up": "＋", "ch-down": "−",
-  up: "↑", down: "↓", left: "←", right: "→", ok: "決定",
-  back: "戻る", home: "ホーム", "tv-schedule": "番組表", exit: "終了", tool: "ツール", menu: "メニュー",
-  "input-terrestrial": "地デジ", "input-bs": "BS", "input-cs": "CS",
-  blue: "青", red: "赤", green: "緑", yellow: "黄", d: "d データ",
-  "rewind-10-sec": "10秒戻す", play: "再生", "forward-30-sec": "30秒送る",
-  prev: "前へ", pause: "一時停止", stop: "停止", next: "次へ", record: "録画", "rec-list": "録画リスト",
-  "program-info": "番組情報", display: "画面表示", "select-audio": "音声切替", "clear-sound": "クリア音声",
-};
-// 画面では記号だけのボタンに付ける、読み上げと通知用の名前。
-const TV_FULL = {
-  "vol-up": "音量を上げる", "vol-down": "音量を下げる", "ch-up": "次のチャンネル", "ch-down": "前のチャンネル",
-  up: "上", down: "下", left: "左", right: "右",
+const BRIGHTNESS_DELAY_MS = 400;
+
+// 記号で出すボタン。読み上げと通知には機器が付けた名前を使う。
+const SYMBOLS = {
+  "volume-up": "＋", "volume-down": "−", "channel-up": "＋", "channel-down": "−",
+  up: "↑", down: "↓", left: "←", right: "→",
 };
 
 const $ = (id) => document.getElementById(id);
 
-let appliances = [];
+let devices = []; // 操作できる機器
 let loading = false;
-// エアコンごとの送信状況。draft は未送信、sending は送信中の変更。{ draft, sending, timer, offQueued }
+// 温度調整の送信状況。draft は未送信、sending は送信中の変更。{ draft, sending, timer, offQueued }
 const pending = new Map();
-const rendered = new Map(); // 家電ID → 描画したときの内容
+const dimming = new Map(); // 明るさの送信状況。{ value, timer, sending }
+const rendered = new Map(); // 機器ID → 描画したときの内容
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -79,14 +65,13 @@ async function load(refresh = false) {
   $("refresh").disabled = true;
   try {
     const state = await api(refresh ? "api/state?refresh" : "api/state");
-    const order = ["AC", "LIGHT", "TV"];
-    const rank = (a) => (order.indexOf(a.type) + 1 || 99);
-    appliances = (state.appliances ?? []).sort((x, y) => rank(x) - rank(y));
-    renderSensors(state.devices ?? []);
-    renderAppliances();
-    const time = new Date(state.fetchedAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
-    $("updated").textContent = `${time} 時点`;
-    showError(state.error && `最新の状態を取得できません。${state.error}`);
+    const all = state.devices ?? [];
+    const rank = (d) => (d.climate ? 0 : d.power || d.brightness ? 1 : 2);
+    devices = all.filter((d) => !isSensor(d)).sort((x, y) => rank(x) - rank(y));
+    renderSensors(all.filter(isSensor));
+    renderDevices(Boolean(state.errors?.length));
+    $("updated").textContent = state.fetchedAt ? `${clock(state.fetchedAt)} 時点` : "";
+    showError(state.errors?.join("\n"));
   } catch (err) {
     showError(err.message);
   } finally {
@@ -95,47 +80,51 @@ async function load(refresh = false) {
   }
 }
 
-function renderSensors(devices) {
-  $("sensors").replaceChildren(...devices.map((d) => {
-    const events = d.newest_events ?? {};
-    const values = [["te", "温度", "℃"], ["hu", "湿度", "%"], ["il", "照度", ""]].filter(([key]) => events[key]);
-    return el("div", { class: "sensor" }, el("h2", {}, d.name),
-      ...values.map(([key, label, unit]) => el("span", {}, `${label} `, el("b", {}, `${events[key].val}${unit}`))));
-  }));
+const clock = (time) => new Date(time).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+const isSensor = (d) => Boolean(d.measurements) && !(d.power || d.climate || d.brightness || d.buttons);
+
+function measurements(d) {
+  return (d.measurements ?? []).map((m) => el("span", {}, `${m.name} `,
+    el("b", {}, m.value === null ? new Date(m.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : `${m.value}${m.unit}`)));
 }
 
-function renderAppliances() {
-  const list = $("appliances");
-  if (!appliances.length) {
+function renderSensors(sensors) {
+  $("sensors").replaceChildren(...sensors.map((d) =>
+    el("div", { class: "sensor" }, el("h2", {}, d.name), ...measurements(d))));
+}
+
+function renderDevices(failed) {
+  const list = $("devices");
+  if (!devices.length) {
     rendered.clear();
-    list.replaceChildren(el("p", { class: "empty" }, "家電がありません。Nature Remo アプリで登録すると、ここに表示されます。"));
+    list.replaceChildren(el("p", { class: "empty" }, failed ? "機器を取得できていません。" : "操作できる機器がありません。"));
     return;
   }
-  const ids = new Set(appliances.map((a) => a.id));
+  const ids = new Set(devices.map((d) => d.id));
   for (const child of [...list.children]) {
     if (!ids.has(child.dataset.id)) child.remove();
   }
   for (const id of rendered.keys()) if (!ids.has(id)) rendered.delete(id);
-  appliances.forEach((a, i) => {
-    renderCard(a);
-    const card = cardOf(a.id);
+  devices.forEach((d, i) => {
+    renderCard(d);
+    const card = cardOf(d.id);
     if (list.children[i] !== card) list.insertBefore(card, list.children[i] ?? null);
   });
 }
 
-const cardOf = (id) => $("appliances").querySelector(`:scope > [data-id="${CSS.escape(id)}"]`);
+const cardOf = (id) => $("devices").querySelector(`:scope > [data-id="${CSS.escape(id)}"]`);
 
 // 変わったカードだけを描き直し、フォーカスと開閉の状態を引き継ぐ。
-function renderCard(a) {
-  const { draft, sending } = pending.get(a.id) ?? {};
-  const content = JSON.stringify([a, draft, sending]);
-  if (rendered.get(a.id) === content) return;
-  rendered.set(a.id, content);
+function renderCard(d) {
+  const { draft, sending } = pending.get(d.id) ?? {};
+  const content = JSON.stringify([d, draft, sending, dimming.get(d.id)?.value]);
+  if (rendered.get(d.id) === content) return;
+  rendered.set(d.id, content);
 
-  const old = cardOf(a.id);
-  const card = buildCard(a);
+  const old = cardOf(d.id);
+  const card = buildCard(d);
   if (!old) {
-    $("appliances").append(card);
+    $("devices").append(card);
     return;
   }
   const focused = old.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
@@ -147,37 +136,122 @@ function renderCard(a) {
 }
 
 function update(next) {
-  appliances = appliances.map((a) => (a.id === next.id ? next : a));
+  devices = devices.map((d) => (d.id === next.id ? next : d));
   renderCard(next);
 }
 
-function buildCard(a) {
-  const card = el("article", { class: "card", "data-id": a.id });
-  const status = el("span", { class: "status" });
-  card.append(el("header", {}, el("h2", {}, a.nickname), status));
-  if (a.settings && a.aircon) buildAircon(card, status, a);
-  if (a.light) buildLight(card, status, a);
-  if (a.tv) buildTV(card, a);
-  if (a.signals?.length) {
-    const buttons = a.signals.map((s) => pressButton(a, "signal", s.id, s.name));
-    card.append(el("div", { class: "grid" }, ...buttons));
-  }
-  if (card.children.length === 1) card.append(el("p", { class: "note" }, "この家電の操作にはまだ対応していません。"));
+const byId = (id) => devices.find((d) => d.id === id);
+const send = (id, command) => api("api/send", { id, ...command });
+
+// 機器の種類は見ない。できることに合わせて部品を並べる。
+function buildCard(d) {
+  const card = el("article", { class: "card", "data-id": d.id });
+  card.append(el("header", {}, el("h2", {}, d.name), el("span", { class: "status" }, statusText(d))));
+  if (d.measurements) card.append(el("div", { class: "sensor" }, ...measurements(d)));
+  if (d.climate) buildClimate(card, d);
+  else if (d.power) buildPower(card, d);
+  if (d.brightness) buildBrightness(card, d);
+  if (d.buttons) buildButtons(card, d);
+  if (card.children.length === 1) card.append(el("p", { class: "note" }, "この機器の操作にはまだ対応していません。"));
   return card;
 }
 
-// ---- エアコン ----
+const isKnown = (d) => d.certainty !== "unknown";
 
-function buildAircon(card, status, a) {
-  const { draft = {}, sending = {} } = pending.get(a.id) ?? {};
-  const running = isRunning(a);
-  const view = { ...a.settings, ...sending, ...draft };
-  const range = a.aircon.range.modes[view.mode] ?? {};
+function statusText(d) {
+  if (!d.power || !isKnown(d)) return "";
+  const text = d.climate ? (d.power.on ? "運転中" : "停止中") : (d.power.on ? "オン" : "オフ");
+  return d.certainty === "estimated" ? `${text}(推定)` : text;
+}
+
+// 押している間は無効にして、二重送信を防ぐ。
+function sendButton(d, command, name, text, props = {}) {
+  return el("button", {
+    type: "button", "aria-label": name === text ? undefined : name, ...props,
+    onclick: async (e) => {
+      const target = e.currentTarget;
+      target.disabled = true;
+      try {
+        const next = await send(d.id, command);
+        toast(`${d.name}: 「${name}」を送信しました`);
+        target.disabled = false;
+        update(next);
+      } catch (err) {
+        target.disabled = false;
+        toast(`${d.name}: ${err.message}`, true);
+      }
+    },
+  }, text);
+}
+
+// ---- 電源・明るさ ----
+
+function buildPower(card, d) {
+  card.append(el("div", { class: "row big", role: "group", "aria-label": "電源" },
+    ...[[true, "オン"], [false, "オフ"]].map(([on, text]) => sendButton(d, { power: on }, text, text, {
+      "data-key": `power-${on}`, "aria-pressed": String(isKnown(d) && d.power.on === on),
+    }))));
+}
+
+function buildBrightness(card, d) {
+  const value = dimming.get(d.id)?.value ?? (isKnown(d) ? d.brightness.percent : undefined);
+  const output = el("output", {}, value === undefined ? "--" : `${value}%`);
+  card.append(el("label", { class: "field dimmer" }, el("span", {}, "明るさ"),
+    el("input", {
+      type: "range", min: "0", max: "100", value: String(value ?? 50), "data-key": "brightness",
+      oninput: (e) => { output.textContent = `${e.target.value}%`; },
+      onchange: (e) => setBrightness(d.id, Number(e.target.value)),
+    }), output));
+}
+
+function setBrightness(id, value) {
+  const p = dimming.get(id) ?? {};
+  dimming.set(id, p);
+  p.value = value;
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => sendBrightness(id), BRIGHTNESS_DELAY_MS);
+}
+
+async function sendBrightness(id) {
+  const p = dimming.get(id);
+  if (p.sending) return; // 終わったときに、最後の値を送る
+  p.sending = true;
+  const value = p.value;
+  const name = byId(id)?.name;
+  let result;
+  try {
+    result = await send(id, { brightness: value });
+    toast(`${name}: 明るさ ${value}% を送信しました`);
+  } catch (err) {
+    toast(`${name}: ${err.message}`, true);
+  }
+  p.sending = false;
+  if (result && p.value !== value) {
+    clearTimeout(p.timer);
+    sendBrightness(id);
+    return;
+  }
+  clearTimeout(p.timer);
+  dimming.delete(id);
+  rendered.delete(id); // 失敗したら、動かしたつまみを元に戻す
+  if (result) update(result);
+  else if (byId(id)) renderCard(byId(id));
+}
+
+// ---- 温度調整 ----
+
+// 電源を切れない機器は、いつも運転中として扱う。
+const isRunning = (d) => !d.power || (isKnown(d) && d.power.on);
+
+function buildClimate(card, d) {
+  const { draft = {}, sending = {} } = pending.get(d.id) ?? {};
+  const running = isRunning(d);
+  const view = { ...d.climate, ...sending, ...draft };
+  const mode = d.climate.modes.find((m) => m.id === view.mode) ?? {};
   card.classList.add(running ? "running" : "stopped");
   card.dataset.mode = view.mode;
-  status.textContent = running ? "運転中" : "停止中";
 
-  const temps = (range.temp ?? []).filter((t) => t !== "").sort((x, y) => x - y);
+  const temps = mode.temps ?? [];
   if (temps.length) {
     const at = temps.indexOf(view.temp);
     const step = (delta, label, text) => {
@@ -185,168 +259,144 @@ function buildAircon(card, status, a) {
       const next = at < 0 ? temps[Math.floor(temps.length / 2)] : temps[at + delta];
       return el("button", {
         type: "button", "aria-label": label, "data-key": label, disabled: next === undefined,
-        onclick: () => change(a.id, { temp: next }),
+        onclick: () => change(d.id, { temp: next }),
       }, text);
     };
-    const offset = view.mode === "auto" && Number(temps[0]) < 0; // 自動は温度ではなく補正値の機種がある
-    const text = at < 0 ? "--" : offset && view.temp > 0 && view.temp < 10 ? `+${view.temp}` : view.temp;
+    const text = at < 0 ? "--" : mode.tempRelative && view.temp > 0 ? `+${view.temp}` : String(view.temp);
     card.append(el("div", { class: "temp" },
       step(-1, "温度を下げる", "−"),
-      el("output", {}, text, offset ? null : el("small", {}, "℃")),
+      el("output", {}, text, mode.tempRelative ? null : el("small", {}, d.climate.tempUnit)),
       step(1, "温度を上げる", "＋")));
   }
 
-  const order = Object.keys(MODES);
-  const modes = Object.keys(a.aircon.range.modes)
-    .sort((x, y) => (order.indexOf(x) + 1 || 99) - (order.indexOf(y) + 1 || 99));
-  card.append(el("div", { class: "row", role: "group", "aria-label": "運転モード" },
-    ...modes.map((m) => el("button", {
-      type: "button", "data-key": `mode-${m}`, "aria-pressed": String(m === view.mode),
-      onclick: () => m !== view.mode && change(a.id, { mode: m }),
-    }, MODES[m] ?? m))));
-
-  for (const [key, label] of [["vol", "風量"], ["dir", "風向(上下)"], ["dirh", "風向(左右)"]]) {
-    const options = (range[key] ?? []).filter((v) => v !== "");
-    if (options.length < 2) continue;
-    const select = el("select", { "data-key": key, onchange: (e) => change(a.id, { [key]: e.target.value }) },
-      ...(options.includes(view[key]) ? [] : [el("option", { value: "", disabled: true, selected: true }, "--")]),
-      ...options.map((v) => el("option", { value: v, selected: v === view[key] }, VALUES[v] ?? v)));
-    card.append(el("label", { class: "field" }, el("span", {}, label), select));
+  if (d.climate.modes.length > 1) {
+    card.append(el("div", { class: "row", role: "group", "aria-label": "運転モード" },
+      ...d.climate.modes.map((m) => el("button", {
+        type: "button", "data-key": `mode-${m.id}`, "aria-pressed": String(m.id === view.mode),
+        onclick: () => m.id !== view.mode && change(d.id, { mode: m.id }),
+      }, m.name))));
   }
 
+  for (const [key, label, options] of [
+    ["fan", "風量", mode.fans], ["dirV", "風向(上下)", mode.dirsV], ["dirH", "風向(左右)", mode.dirsH],
+  ]) {
+    if ((options ?? []).length < 2) continue;
+    const known = options.some((o) => o.id === view[key]);
+    card.append(el("label", { class: "field" }, el("span", {}, label),
+      el("select", { "data-key": key, onchange: (e) => change(d.id, { [key]: e.target.value }) },
+        ...(known ? [] : [el("option", { value: "", disabled: true, selected: true }, "--")]),
+        ...options.map((o) => el("option", { value: o.id, selected: o.id === view[key] }, o.name)))));
+  }
+
+  if (!d.power) return;
   if (!running && Object.keys(draft).length) {
     card.append(el("p", { class: "note" }, "変更は「運転を開始」を押すと送信します。"));
   }
-  card.append(el("button", {
-    type: "button", "data-key": "power", class: running ? undefined : "primary",
-    disabled: !running && Boolean(pending.get(a.id)?.sending),
-    onclick: () => sendAircon(a.id, running),
-  }, running ? "停止" : "運転を開始"));
+  if (!running) {
+    card.append(el("button", {
+      type: "button", "data-key": "power", class: "primary", disabled: Boolean(pending.get(d.id)?.sending),
+      onclick: () => sendClimate(d.id, true),
+    }, "運転を開始"));
+  }
+  if (running || !isKnown(d)) {
+    card.append(el("button", {
+      type: "button", "data-key": running ? "power" : "power-off", onclick: () => sendClimate(d.id, false),
+    }, "停止"));
+  }
 }
 
-const isRunning = (a) => a.settings.button !== "power-off";
-const byId = (id) => appliances.find((a) => a.id === id);
-
 function change(id, patch) {
-  const a = byId(id);
+  const d = byId(id);
   const p = pending.get(id) ?? {};
   pending.set(id, p);
   // 選べる温度や風量はモードごとに違うので、モードを変えたら他の変更は捨てる。
   p.draft = patch.mode ? patch : { ...p.draft, ...patch };
-  renderCard(a);
-  // 停止中に送ると電源が入ってしまうため、運転開始まで送らない。
-  if (isRunning(a)) schedule(id);
+  renderCard(d);
+  // 停止中に設定を送ると電源が入る機器があるため、運転開始まで送らない。
+  if (isRunning(d)) schedule(id);
 }
 
 function schedule(id) {
   const p = pending.get(id);
   clearTimeout(p.timer);
   p.timer = setTimeout(() => {
-    // 待っている間に停止していたら、送ると電源が入ってしまうので送らない。
-    const a = byId(id);
-    if (a && isRunning(a)) sendAircon(id);
-  }, AIRCON_DELAY_MS);
+    // 待っている間に停止していたら送らない。
+    const d = byId(id);
+    if (d && isRunning(d)) sendClimate(id);
+  }, CLIMATE_DELAY_MS);
 }
 
-// off が false なら、未送信の変更を送る(停止中なら電源が入る)。
-async function sendAircon(id, off = false) {
+// 未送信の変更を送る。power は true なら運転開始、false なら停止だけ、省略なら電源はそのまま。
+async function sendClimate(id, power) {
   const p = pending.get(id) ?? {};
   pending.set(id, p);
   clearTimeout(p.timer);
+  const off = power === false;
   if (p.sending) {
     p.offQueued ||= off; // 変更は draft に残っているので、停止だけ覚えておく
     return;
   }
   p.sending = off ? {} : (p.draft ?? {});
   p.draft = undefined;
-  const request = { id, ...p.sending, off };
+  const command = { power };
+  if (Object.keys(p.sending).length) command.climate = p.sending;
   renderCard(byId(id));
 
-  let ok = false;
   let result;
   try {
-    result = await api("api/aircon", request);
-    ok = true;
+    result = await send(id, command);
   } catch (err) {
-    toast(`${byId(id)?.nickname ?? "エアコン"}: ${err.message}`, true);
+    toast(`${byId(id)?.name ?? "機器"}: ${err.message}`, true);
   }
   p.sending = undefined;
   const offQueued = p.offQueued;
   p.offQueued = false;
-  if (!ok) p.draft = undefined;
-  if (ok) {
+  if (result) {
     update(result);
-    toast(`${result.nickname}: ${off ? "停止" : "設定"}を送信しました`);
-  } else if (byId(id)) {
-    renderCard(byId(id));
+    toast(`${result.name}: ${off ? "停止" : "設定"}を送信しました`);
+  } else {
+    p.draft = undefined;
+    if (byId(id)) renderCard(byId(id));
   }
   // 停止は、直前の送信が失敗していても必ず送る。
-  if (offQueued) sendAircon(id, true);
-  else if (ok && p.draft && isRunning(result)) schedule(id);
+  if (offQueued) sendClimate(id, false);
+  else if (result && p.draft && isRunning(result)) schedule(id);
 }
 
-// ---- 照明・テレビ・学習リモコン ----
+// ---- ボタン ----
 
-function pressButton(a, kind, button, text, { full = text, ...props } = {}) {
-  return el("button", {
-    type: "button", "data-button": button, "data-key": `${kind}-${button}`,
-    "aria-label": full === text ? undefined : full,
-    ...props,
-    onclick: async (e) => {
-      const target = e.currentTarget;
-      target.disabled = true; // トグル式のボタンの二重送信を防ぐ
-      try {
-        const next = await api("api/press", { id: a.id, kind, button });
-        toast(`${a.nickname}: 「${full}」を送信しました`);
-        target.disabled = false;
-        update(next);
-      } catch (err) {
-        target.disabled = false;
-        toast(`${a.nickname}: ${err.message}`, true);
-      }
-    },
-  }, text);
-}
-
-function buildLight(card, status, a) {
-  const names = a.light.buttons.map((b) => b.name);
-  const power = a.light.state?.power;
-  status.textContent = { on: "点灯中", off: "消灯中" }[power] ?? "";
-  const make = (name) => pressButton(a, "light", name, LIGHT[name] ?? name,
-    name === "on" || name === "off" ? { "aria-pressed": String(power === name), class: name === "on" ? "lamp-on" : undefined } : {});
-  const main = ["on", "off"].filter((n) => names.includes(n));
-  const rest = names.filter((n) => !main.includes(n));
-  if (main.length) card.append(el("div", { class: "row big" }, ...main.map(make)));
-  if (rest.length) card.append(el("div", { class: "grid" }, ...rest.map(make)));
-}
-
-function buildTV(card, a) {
-  const left = new Set(a.tv.buttons.map((b) => b.name));
-  const take = (...names) => names.filter((n) => left.delete(n)).map((n) =>
-    pressButton(a, "tv", n, TV[n] ?? n.replace(/^ch-(\d+)$/, "$1"), {
-      full: TV_FULL[n] ?? TV[n] ?? n.replace(/^ch-(\d+)$/, "$1チャンネル"),
-    }));
-  const group = (cls, buttons) => buttons.length ? el("div", { class: cls }, ...buttons) : null;
-  const more = (title, buttons) => buttons.length
-    ? el("details", { "data-key": title }, el("summary", {}, title), group("grid", buttons)) : null;
-  const rocker = (title, buttons) => buttons.length
-    ? el("div", {}, el("h3", {}, title), group("row", buttons)) : null;
-
-  const parts = [
-    group("row big", take("power", "select-input-src", "mute")),
-    group("rockers", [rocker("音量", take("vol-down", "vol-up")), rocker("チャンネル", take("ch-down", "ch-up"))].filter(Boolean)),
-    group("row", take("input-terrestrial", "input-bs", "input-cs")),
-    more("チャンネル番号", take(...Array.from({ length: 12 }, (_, i) => `ch-${i + 1}`))),
-  ];
-  const pad = group("pad", take("up", "left", "ok", "right", "down"));
-  const menu = group("grid", take("back", "home", "tv-schedule", "menu", "tool", "exit"));
-  if (pad || menu) {
-    parts.push(el("details", { "data-key": "menu" }, el("summary", {}, "メニュー操作"),
-      el("div", { class: "card-part" }, ...[pad, menu].filter(Boolean))));
+function buildButtons(card, d) {
+  const groups = Map.groupBy(d.buttons, (b) => b.group ?? "");
+  card.append(...layoutButtons(d, groups.get("") ?? []));
+  for (const [title, buttons] of groups) {
+    if (!title) continue;
+    card.append(el("details", { "data-key": `group-${title}` }, el("summary", {}, title),
+      el("div", { class: "card-part" }, ...layoutButtons(d, buttons))));
   }
-  parts.push(more("再生と録画", take("rewind-10-sec", "play", "forward-30-sec", "prev", "pause", "next", "stop", "record", "rec-list")));
-  parts.push(more("その他", take(...left)));
-  card.append(...parts.filter(Boolean));
+}
+
+// 役割の分かるボタンは決まった形に並べ、残りは格子に並べる。
+function layoutButtons(d, buttons) {
+  const left = new Set(buttons);
+  const take = (...roles) => roles.flatMap((role) => {
+    const found = buttons.find((b) => b.role === role);
+    left.delete(found);
+    return found ?? [];
+  }).map(make);
+  const make = (b) => sendButton(d, { button: b.id }, b.name, SYMBOLS[b.role] ?? b.name,
+    { "data-key": `button-${b.id}`, "data-role": b.role });
+  const group = (cls, nodes) => (nodes.length ? el("div", { class: cls }, ...nodes) : null);
+  const rocker = (title, nodes) => (nodes.length ? el("div", {}, el("h3", {}, title), group("row", nodes)) : null);
+
+  return [
+    group("row big", take("power", "input", "mute")),
+    group("rockers", [
+      rocker("音量", take("volume-down", "volume-up")),
+      rocker("チャンネル", take("channel-down", "channel-up")),
+    ].filter(Boolean)),
+    group("pad", take("up", "left", "ok", "right", "down")),
+    group("grid", [...left].map(make)),
+  ].filter(Boolean);
 }
 
 $("refresh").addEventListener("click", () => load(true));

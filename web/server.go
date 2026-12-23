@@ -12,44 +12,27 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/syudead/home-assistant/remo"
+	"github.com/syudead/home-assistant/device"
 )
 
 //go:embed static
 var static embed.FS
 
-const (
-	// Nature API の上限は5分間に30リクエスト。1回の更新で2リクエスト使うので、
-	// 画面を開いたままでも5分間に10リクエストに収まり、残りを操作に回せる。
-	cacheTTL = time.Minute
-	// 「更新」ボタンの連打や、エラー中の再取得で上限を使い切らないための間隔。
-	minInterval = 10 * time.Second
-)
+// 応答しない連携部があっても、他の機器をこの時間で表示する。
+const stateWait = 5 * time.Second
 
-// Server は Nature Remo の状態を1つのキャッシュで持ち、開いている画面すべてで共有します。
+// Server は機器の状態を Hub に任せ、開いている画面すべてで共有します。
 type Server struct {
-	client   *remo.Client
+	hub      *device.Hub
 	hostname string
-	now      func() time.Time
-
-	// mu は API 呼び出し中も保持する。操作を1つずつ順に送るため。
-	mu         sync.Mutex
-	devices    []remo.Device
-	appliances []remo.Appliance
-	fetchedAt  time.Time // 最後に取得できた時刻
-	triedAt    time.Time // 最後に取得を試みた時刻
-	blockedTo  time.Time // レート制限の解除予定
-	fetchErr   error
 }
 
 // New の hostname には、このPCに名前でアクセスするときのホスト名を渡します。
-func New(client *remo.Client, hostname string) *Server {
-	return &Server{client: client, hostname: strings.ToLower(hostname), now: time.Now}
+func New(hub *device.Hub, hostname string) *Server {
+	return &Server{hub: hub, hostname: strings.ToLower(hostname)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -60,8 +43,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/state", s.getState)
-	mux.HandleFunc("POST /api/aircon", s.postAircon)
-	mux.HandleFunc("POST /api/press", s.postPress)
+	mux.HandleFunc("POST /api/send", s.postSend)
 	return s.guard(mux)
 }
 
@@ -106,164 +88,53 @@ func (s *Server) allowedHost(hostport string) bool {
 }
 
 type stateResponse struct {
-	Devices    []remo.Device    `json:"devices"`
-	Appliances []remo.Appliance `json:"appliances"`
-	FetchedAt  time.Time        `json:"fetchedAt"`
-	// Error があるとき、他の項目は前回取得できた内容。
-	Error string `json:"error,omitempty"`
+	Devices   []device.Device `json:"devices"`
+	FetchedAt *time.Time      `json:"fetchedAt"` // まだ取得できていなければ null
+	// Errors があるとき、その連携部の機器は前回取得できた内容。
+	Errors []string `json:"errors"`
 }
 
 func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	maxAge := cacheTTL
-	if r.URL.Query().Has("refresh") {
-		maxAge = minInterval
+	ctx, cancel := context.WithTimeout(r.Context(), stateWait)
+	defer cancel()
+	state := s.hub.State(ctx, r.URL.Query().Has("refresh"))
+	res := stateResponse{Devices: state.Devices}
+	if !state.FetchedAt.IsZero() {
+		res.FetchedAt = &state.FetchedAt
 	}
-	err := s.refresh(r.Context(), maxAge)
-	if err != nil && s.fetchedAt.IsZero() {
-		writeError(w, http.StatusBadGateway, err)
-		return
-	}
-	res := stateResponse{Devices: s.devices, Appliances: s.appliances, FetchedAt: s.fetchedAt}
-	if err != nil {
-		res.Error = err.Error()
+	for _, e := range state.Errors {
+		res.Errors = append(res.Errors, e.Error())
 	}
 	writeJSON(w, http.StatusOK, res)
 }
 
-// refresh は maxAge より古ければ取得し直します。mu を保持して呼びます。
-func (s *Server) refresh(ctx context.Context, maxAge time.Duration) error {
-	now := s.now()
-	if s.fetchErr == nil && !s.fetchedAt.IsZero() && now.Sub(s.fetchedAt) < maxAge {
-		return nil
-	}
-	if s.fetchErr != nil && (now.Sub(s.triedAt) < minInterval || now.Before(s.blockedTo)) {
-		return s.fetchErr
-	}
-
-	// 途中で画面を閉じられても取得は続ける。中断をエラーとして覚えないため。
-	// 時間の上限は remo.Client のタイムアウトに任せる。
-	ctx = context.WithoutCancel(ctx)
-	appliances, err := s.client.Appliances(ctx)
-	var devices []remo.Device
-	if err == nil {
-		devices, err = s.client.Devices(ctx)
-	}
-	s.triedAt, s.fetchErr = now, err
-	if err != nil {
-		var apiErr *remo.APIError
-		if errors.As(err, &apiErr) {
-			s.blockedTo = apiErr.ResetAt
-		}
-		log.Println("状態の取得に失敗:", err)
-		return err
-	}
-	s.appliances, s.devices, s.fetchedAt = appliances, devices, now
-	return nil
-}
-
-func (s *Server) find(id string) (*remo.Appliance, error) {
-	i := slices.IndexFunc(s.appliances, func(a remo.Appliance) bool { return a.ID == id })
-	if i < 0 {
-		return nil, errors.New("家電が見つかりません。画面を更新してください")
-	}
-	return &s.appliances[i], nil
-}
-
-func (s *Server) postAircon(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postSend(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID   string `json:"id"`
-		Mode string `json:"mode"`
-		Temp string `json:"temp"`
-		Vol  string `json:"vol"`
-		Dir  string `json:"dir"`
-		DirH string `json:"dirh"`
-		Off  bool   `json:"off"`
+		ID string `json:"id"`
+		device.Command
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// 送信には全項目が要る。古い状態で埋めると、リモコンやアプリで
-	// 変えた設定を戻してしまうので、取得できなければ送らない。
-	if err := s.refresh(r.Context(), cacheTTL); err != nil {
-		writeError(w, http.StatusBadGateway, err)
-		return
-	}
-	a, err := s.find(req.ID)
-	if err != nil {
+	// 途中で画面を閉じられても、送信は最後まで行う。
+	d, err := s.hub.Send(context.WithoutCancel(r.Context()), req.ID, req.Command)
+	var invalid *device.InvalidError
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, d)
+	case errors.Is(err, device.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
-		return
-	}
-	settings, err := s.client.SetAircon(context.WithoutCancel(r.Context()), *a, remo.AirconChange{
-		Mode: req.Mode, Temp: req.Temp, Vol: req.Vol, Dir: req.Dir, DirH: req.DirH, PowerOff: req.Off,
-	})
-	if err != nil {
+	case errors.As(err, &invalid):
+		writeError(w, http.StatusBadRequest, err)
+	default:
 		writeError(w, http.StatusBadGateway, err)
-		return
 	}
-	a.Settings = &settings
-	writeJSON(w, http.StatusOK, a)
-}
-
-func (s *Server) postPress(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ID     string `json:"id"`
-		Kind   string `json:"kind"`   // light, tv, signal
-		Button string `json:"button"` // signal のときは信号の ID
-	}
-	if !readJSON(w, r, &req) {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.fetchedAt.IsZero() {
-		if err := s.refresh(r.Context(), cacheTTL); err != nil {
-			writeError(w, http.StatusBadGateway, err)
-			return
-		}
-	}
-	a, err := s.find(req.ID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err)
-		return
-	}
-	if !hasButton(a, req.Kind, req.Button) {
-		writeError(w, http.StatusBadRequest, fmt.Errorf("%s に %q というボタンはありません", a.Nickname, req.Button))
-		return
-	}
-
-	ctx := context.WithoutCancel(r.Context())
-	switch req.Kind {
-	case "light":
-		var state remo.LightState
-		if state, err = s.client.PressLight(ctx, a.ID, req.Button); err == nil {
-			a.Light.State = &state
-		}
-	case "tv":
-		err = s.client.PressTV(ctx, a.ID, req.Button)
-	case "signal":
-		err = s.client.SendSignal(ctx, req.Button)
-	}
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, a)
-}
-
-func hasButton(a *remo.Appliance, kind, button string) bool {
-	if kind == "signal" {
-		return slices.ContainsFunc(a.Signals, func(s remo.Signal) bool { return s.ID == button })
-	}
-	set := map[string]*remo.ButtonSet{"light": a.Light, "tv": a.TV}[kind]
-	return set != nil && slices.Contains(set.Buttons, remo.Button{Name: button})
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(v); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("リクエストを解釈できません: %w", err))
 		return false
 	}
