@@ -180,7 +180,10 @@ func TestRejectsOtherSites(t *testing.T) {
 		{"IPv6", host("[::1]:8123"), true},
 		{"このPCの名前", host("mypc:8123"), true},
 		{"mDNS名", host("MyPC.local:8123"), true},
+		{"Tailscaleの名前", host("mypc.tail1234.ts.net"), true},
 		{"DNSリバインディング", host("evil.example:8123"), false},
+		{"PC名で始まる他のドメイン", host("mypc.evil.example"), false},
+		{"ts.netに似た他のドメイン", host("mypc.evilts.net"), false},
 		{"フォームからの送信", func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

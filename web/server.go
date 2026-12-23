@@ -97,7 +97,12 @@ func (s *Server) allowedHost(hostport string) bool {
 	if host == "localhost" || net.ParseIP(host) != nil {
 		return true
 	}
-	return s.hostname != "" && (host == s.hostname || host == s.hostname+".local")
+	if s.hostname == "" {
+		return false
+	}
+	name, domain, _ := strings.Cut(host, ".")
+	// ts.net の DNS は Tailscale が管理していて、攻撃者は宛先を変えられない。
+	return name == s.hostname && (domain == "" || domain == "local" || strings.HasSuffix(domain, ".ts.net"))
 }
 
 type stateResponse struct {
