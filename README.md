@@ -33,23 +33,33 @@ go build -o bin/ ./cmd/...
 - ある連携先が不調でも、他の機器は操作できます。
 - 既定ではこのPCからしか開けません。`-addr 0.0.0.0:8123` を付けると、同じ LAN のスマートフォンなどからも `http://<PCのIPアドレス>:8123` で開けます。**ログイン機能はない**ので、その LAN にいる人は誰でも家電を操作できます。インターネットには公開しないでください。
 
+## Docker で動かす(QNAP の Container Station)
+
+PC の代わりに、常に動いている NAS などで Web UI を動かせます。イメージは main を更新するたびに `ghcr.io/syudead/home-assistant:latest` に公開されます(x86-64、ARM64、ARMv7)。
+
+1. Container Station 3 の「アプリケーション」→「作成」に [compose.yaml](compose.yaml) の内容を貼る
+2. `${NATURE_REMO_TOKEN:?…}` をトークンに置き換えて作成する
+3. `http://<NASのIPアドレス>:8123` を開く
+
+コマンドで動かすなら、`compose.yaml` と同じフォルダの `.env` に `NATURE_REMO_TOKEN=…` を書いて `docker compose up -d` を実行します。新しい版にするには `docker compose pull && docker compose up -d` です。
+
+**ログイン機能はない**ので、同じ LAN にいる人は誰でも家電を操作できます。ルーターのポート開放や myQNAPcloud でインターネットに公開しないでください。
+
 ## 外出先から使う(Tailscale)
 
-[Tailscale](https://tailscale.com/) で PC とスマートフォンを同じネットワーク(tailnet)に入れると、外出先からも Web UI を開けます。Web UI は既定のまま(このPCだけで待ち受け)で起動し、PC で次を一度だけ実行します。設定は再起動後も残ります。
+`compose.yaml` には [Tailscale](https://tailscale.com/) も入っています。スマートフォンを同じネットワーク(tailnet)に入れると、外出先からも Web UI を開けます。
 
-```powershell
-tailscale serve --bg --http=80 8123
-```
+1. `tailscale` コンテナのログに出る URL を開き、スマートフォンと同じアカウントでログインする(時間切れになると、コンテナが再起動して新しい URL が出る)
+2. [Tailscale の管理画面](https://login.tailscale.com/admin/machines)で、`home-assistant` の「Disable key expiry」を選ぶ(選ばないと既定では180日で切れる)
+3. スマートフォンの Tailscale をオンにして `http://home-assistant:8123/` を開く
 
-スマートフォンの Tailscale をオンにして `http://<PC名>/` を開きます。PC と `home-assistant` が動いている間だけ使えます。
-
-- 開けるのは tailnet に入っている端末だけです。通信は Tailscale が暗号化します。
+- 外出先から開けるのは tailnet に入っている端末だけです。通信は Tailscale が暗号化します。
 - `tailscale funnel` は使わないでください。インターネット全体に公開され、誰でも家電を操作できるようになります。
-- Tailscale 上の PC の名前を変えると開けなくなります。Windows の PC 名と同じにしてください。
+- Tailscale 上の名前 `home-assistant` を変えると開けなくなります。
 
 ## Muse から操作する
 
-Meta の AI エージェント Muse は、このPCを経由せず Nature Remo のクラウド API を直接使います。Web UI をインターネットに公開する必要はなく、PC の電源が切れていても使えます。
+Meta の AI エージェント Muse は、Web UI を経由せず Nature Remo のクラウド API を直接使います。Web UI をインターネットに公開する必要はなく、Web UI が止まっていても使えます。
 
 1. <https://home.nature.global/> で Muse 専用のアクセストークンを発行する(別にしておけば、Muse だけを止められる)
 2. Muse に次の文を送り、認証情報の入力欄が出たらトークンを貼る(チャット欄には貼らない)
