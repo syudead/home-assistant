@@ -1,0 +1,38 @@
+﻿# Windows から QNAP に home-assistant を入れるか、新しい版に更新する。
+# トークンはユーザー環境変数 NATURE_REMO_TOKEN から読み、SSH で送る。画面や引数には出さない。
+param(
+    [Parameter(Mandatory)][string]$Nas,
+    [string]$User,
+    [string]$Log = "$env:TEMP\deploy-qnap.log"
+)
+$ErrorActionPreference = 'Stop'
+
+$token = [Environment]::GetEnvironmentVariable('NATURE_REMO_TOKEN', 'User')
+if (-not $token) { throw 'ユーザー環境変数 NATURE_REMO_TOKEN がありません' }
+if (-not $User) { $User = Read-Host 'NAS の管理者のユーザー名' }
+
+# 1回の接続で3つのファイルを送るため、区切り行を挟んで1本にまとめる
+$mark = '=====' + [guid]::NewGuid().ToString('N')
+$root = Split-Path $PSScriptRoot
+$payload = @(
+    [IO.File]::ReadAllText("$root\compose.yaml")
+    $mark
+    [IO.File]::ReadAllText("$PSScriptRoot\deploy-qnap.sh")
+    $mark
+    $token.Trim()
+) -join "`n"
+
+$tmp = '/tmp/home-assistant-' + [guid]::NewGuid().ToString('N')
+$opt = '-o', 'StrictHostKeyChecking=accept-new'
+# 先頭の空行は、PowerShell が BOM を付けた場合に備えたもの(1行目は捨てる)
+$receive = "umask 077 && mkdir $tmp && cd $tmp && tr -d '\r' | awk -v m=$mark 'BEGIN{f=1} NR==1{next} `$0==m{f++;next} {print > (f)}'"
+$run = "s=; [ `$(id -u) = 0 ] || s=sudo; `$s sh $tmp/2 $tmp/1 $tmp/3; r=`$?; rm -f $tmp/1 $tmp/2 $tmp/3; rmdir $tmp; exit `$r"
+
+Write-Host 'NAS のパスワードを入力してください(2〜3回聞かれます。入力中は何も表示されません)'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+"`n$payload" | ssh @opt "$User@$Nas" $receive
+if ($LASTEXITCODE) { throw 'NAS に送れませんでした' }
+ssh -tt @opt "$User@$Nas" $run | Tee-Object -FilePath $Log
+if ($LASTEXITCODE) { throw 'NAS での起動に失敗しました' }
+Write-Host "http://${Nas}:8123/ で開けます"

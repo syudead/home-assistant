@@ -41,6 +41,14 @@ PC の代わりに、常に動いている NAS などで Web UI を動かせま�
 2. `${NATURE_REMO_TOKEN:?…}` をトークンに置き換えて作成する
 3. `http://<NASのIPアドレス>:8123` を開く
 
+Windows からは、上の手順の代わりに次のスクリプトでも入れられます。更新も同じコマンドです。NAS の SSH を有効にし、PC のユーザー環境変数 `NATURE_REMO_TOKEN` にトークンを保存しておきます。
+
+```powershell
+.\scripts\deploy-qnap.ps1 -Nas <NASのIPアドレス>
+```
+
+設定とトークンは NAS の `/share/Container/home-assistant` に置かれます。
+
 コマンドで動かすなら、`compose.yaml` と同じフォルダの `.env` に `NATURE_REMO_TOKEN=…` を書いて `docker compose up -d` を実行します。新しい版にするには `docker compose pull && docker compose up -d` です。
 
 **ログイン機能はない**ので、同じ LAN にいる人は誰でも家電を操作できます。ルーターのポート開放や myQNAPcloud でインターネットに公開しないでください。
@@ -101,6 +109,7 @@ homectl press テレビ 電源
 - `web/` Web UI の画面と、画面が使う JSON API
 - `cmd/home-assistant/` Web UI を起動するサーバー
 - `cmd/homectl/` CLI
+- `scripts/` QNAP へ入れるスクリプト
 - `muse/` Muse などの AI エージェントに読ませる操作手順
 
 ### 機器を足すとき
