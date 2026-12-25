@@ -41,17 +41,26 @@ PC の代わりに、常に動いている NAS などで Web UI を動かせま�
 2. `${NATURE_REMO_TOKEN:?…}` をトークンに置き換えて作成する
 3. `http://<NASのIPアドレス>:8123` を開く
 
+Windows からは、上の手順の代わりに次のスクリプトでも入れられます。更新も同じコマンドです。NAS の SSH を有効にし、PC のユーザー環境変数 `NATURE_REMO_TOKEN` にトークンを保存しておきます。
+
+```powershell
+.\scripts\deploy-qnap.ps1 -Nas <NASのIPアドレス>
+```
+
+設定とトークンは NAS の `/share/Container/home-assistant` に置かれます。
+
 コマンドで動かすなら、`compose.yaml` と同じフォルダの `.env` に `NATURE_REMO_TOKEN=…` を書いて `docker compose up -d` を実行します。新しい版にするには `docker compose pull && docker compose up -d` です。
 
 **ログイン機能はない**ので、同じ LAN にいる人は誰でも家電を操作できます。ルーターのポート開放や myQNAPcloud でインターネットに公開しないでください。
 
 ## 外出先から使う(Tailscale)
 
-`compose.yaml` には [Tailscale](https://tailscale.com/) も入っています。スマートフォンを同じネットワーク(tailnet)に入れると、外出先からも Web UI を開けます。
+標準では入りません。外出先から使いたいときだけ、[Tailscale](https://tailscale.com/) のコンテナを追加します。同じネットワーク(tailnet)に入れた端末からだけ、外出先でも Web UI を開けます。
 
-1. `tailscale` コンテナのログに出る URL を開き、スマートフォンと同じアカウントでログインする(時間切れになると、コンテナが再起動して新しい URL が出る)
-2. [Tailscale の管理画面](https://login.tailscale.com/admin/machines)で、`home-assistant` の「Disable key expiry」を選ぶ(選ばないと既定では180日で切れる)
-3. スマートフォンの Tailscale をオンにして `http://home-assistant:8123/` を開く
+1. NAS の `/share/Container/home-assistant` に [compose.tailscale.yaml](compose.tailscale.yaml) を置き、`docker compose -f compose.yaml -f compose.tailscale.yaml up -d` を実行する
+2. `tailscale` コンテナのログに出る URL を開き、スマートフォンと同じアカウントでログインする(時間切れになると、コンテナが再起動して新しい URL が出る)
+3. [Tailscale の管理画面](https://login.tailscale.com/admin/machines)で、`home-assistant` の「Disable key expiry」を選ぶ(選ばないと既定では180日で切れる)
+4. スマートフォンの Tailscale をオンにして `http://home-assistant:8123/` を開く
 
 - 外出先から開けるのは tailnet に入っている端末だけです。通信は Tailscale が暗号化します。
 - `tailscale funnel` は使わないでください。インターネット全体に公開され、誰でも家電を操作できるようになります。
@@ -101,6 +110,7 @@ homectl press テレビ 電源
 - `web/` Web UI の画面と、画面が使う JSON API
 - `cmd/home-assistant/` Web UI を起動するサーバー
 - `cmd/homectl/` CLI
+- `scripts/` QNAP へ入れるスクリプト
 - `muse/` Muse などの AI エージェントに読ませる操作手順
 
 ### 機器を足すとき
