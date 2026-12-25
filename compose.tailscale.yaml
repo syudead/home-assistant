@@ -1,0 +1,18 @@
+# 外出先から http://home-assistant:8123/ で開くための Tailscale。使うときだけ compose.yaml に重ねる。
+# Web UI のネットワークに同居するので、未ログインや停止中でも LAN からの利用には影響しない。
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    network_mode: service:home-assistant
+    environment:
+      TS_HOSTNAME: home-assistant
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_BOOT_TIMEOUT: 15m
+    volumes:
+      - tailscale:/var/lib/tailscale
+    restart: unless-stopped
+
+volumes:
+  tailscale:

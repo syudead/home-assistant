@@ -29,15 +29,4 @@ cd "$dir"
 "$docker" compose up -d
 "$docker" compose ps
 
-# 初回だけ Tailscale のログイン用 URL が出る
-i=0
-while [ $i -lt 15 ]; do
-    url=$("$docker" compose logs tailscale 2>&1 | grep -o 'https://login\.tailscale\.com/a/[A-Za-z0-9]*' | tail -n 1 || true)
-    if [ -n "$url" ]; then
-        echo "TAILSCALE_LOGIN: $url"
-        break
-    fi
-    i=$((i + 1))
-    sleep 2
-done
 echo "DEPLOY_OK"

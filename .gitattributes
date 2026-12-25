@@ -1,3 +1,4 @@
-*.sh text eol=lf
 compose.yaml text eol=lf
+compose.tailscale.yaml text eol=lf
+*.sh text eol=lf
 *.ps1 text eol=crlf
