@@ -1,4 +1,4 @@
-// Package web は家電を操作する Web UI と、その画面が使う JSON API を提供します。
+// Package web は家電を操作する Web UI と、その画面が使う JSON API、MCP の口を提供します。
 package web
 
 import (
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/syudead/home-assistant/device"
+	"github.com/syudead/home-assistant/mcpserver"
 )
 
 //go:embed static
@@ -44,6 +45,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/state", s.getState)
 	mux.HandleFunc("POST /api/send", s.postSend)
+	agent := mcpserver.Handler(s.hub)
+	for _, method := range []string{"GET", "POST", "DELETE"} { // GET と DELETE には 405 を返す
+		mux.Handle(method+" /mcp", agent)
+	}
 	return s.guard(mux)
 }
 

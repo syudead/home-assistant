@@ -1,7 +1,9 @@
 *
 !go.mod
+!go.sum
 !cmd
 !device
 !integrations
+!mcpserver
 !remo
 !web

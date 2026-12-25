@@ -1,4 +1,4 @@
-# 実行ファイルは標準ライブラリだけの静的バイナリなので、CPU ごとの違いは Go のクロスコンパイルで済む。
+# 実行ファイルは cgo を使わない静的バイナリなので、CPU ごとの違いは Go のクロスコンパイルで済む。
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY . .

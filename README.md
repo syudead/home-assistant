@@ -2,11 +2,11 @@
 
 家電を操作するソフトウェアです。Go で書いています。
 
-家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。今つなげるのは [Nature Remo](https://developer.nature.global/) に登録した家電です。標準ライブラリだけで動きます。
+家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。[Muse](#muse-から操作する) などの AI エージェントからも、MCP で操作できます。今つなげるのは [Nature Remo](https://developer.nature.global/) に登録した家電です。
 
 ## 準備
 
-1. Go 1.23 以上を用意する
+1. Go 1.25 以上を用意する
 2. <https://home.nature.global/> でアクセストークンを発行する
 3. 環境変数に設定する(トークンがあれば家電を操作できるので、コミットや共有はしないこと)
 
@@ -67,19 +67,19 @@ Windows からは、上の手順の代わりに次のスクリプトでも入れ
 
 ## Muse から操作する
 
-Meta の AI エージェント Muse は、Web UI を経由せず Nature Remo のクラウド API を直接使います。Web UI をインターネットに公開する必要はなく、Web UI が止まっていても使えます。
+Meta の AI エージェント Muse を Tailscale に参加させ、Web UI と同じサーバーの MCP `http://home-assistant:8123/mcp` を呼ばせます。インターネットに公開する必要はありません。
 
-1. <https://home.nature.global/> で Muse 専用のアクセストークンを発行する(別にしておけば、Muse だけを止められる)
-2. Muse に次の文を送り、認証情報の入力欄が出たらトークンを貼る(チャット欄には貼らない)
+1. 上の「外出先から使う」の手順で、NAS を Tailscale に入れる
+2. Muse を Tailscale に参加させる。初期設定では Muse が tailnet のほかの端末にも届くので、先にアクセス規則で行き先を NAS の 8123 番ポートだけに絞る
+3. Muse に次の文を送る
 
 ```
-Nature Remo のカスタムコネクタを作って、家電を操作できるようにして。
-手順書: https://raw.githubusercontent.com/syudead/home-assistant/main/muse/nature-remo.md
-認証は Bearer トークン。安全な認証情報の入力欄で私に聞いて。
-できたら家電の一覧だけ見せて。家電はまだ動かさないで。
+Tailscale 経由で、自宅の家電を操作できるようにして。
+手順書: https://raw.githubusercontent.com/syudead/home-assistant/main/muse/home-assistant.md
+できたら機器の一覧だけ見せて。家電はまだ動かさないで。
 ```
 
-止めるときは、同じ画面でそのトークンを無効にします。
+MCP のツールは、機器の一覧と状態を返す `list_devices` と、操作を送る `control_device` の2つです。Streamable HTTP に対応した他の MCP クライアントからも使えます。**認証はない**ので、このポートに届く人は誰でも操作できます。
 
 ## コマンドライン
 
@@ -107,6 +107,7 @@ homectl press テレビ 電源
 - `remo/` Nature Remo の API クライアントと、共通 I/F につなぐ連携部
 - `integrations/` 使う連携部を環境変数から組み立てる
 - `web/` Web UI の画面と、画面が使う JSON API
+- `mcpserver/` AI エージェントが使う MCP サーバー。`web/` が `/mcp` で公開する
 - `cmd/home-assistant/` Web UI を起動するサーバー
 - `cmd/homectl/` CLI
 - `scripts/` QNAP へ入れるスクリプト
@@ -117,6 +118,6 @@ homectl press テレビ 電源
 1. `device.Integration`(一覧と状態を返す `Devices`、操作を送る `Send`)を実装したパッケージを作る
 2. `integrations/integrations.go` に加える
 
-Web UI と CLI は変えません。`device/devicetest` に模擬の実装があります。
+Web UI、CLI、MCP は変えません。`device/devicetest` に模擬の実装があります。
 
 テストは模擬の機器とサーバーを使うので、家電は動きません(`go test ./...`)。
