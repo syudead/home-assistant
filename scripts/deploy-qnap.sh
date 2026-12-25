@@ -29,15 +29,31 @@ cd "$dir"
 "$docker" compose up -d
 "$docker" compose ps
 
-# 初回だけ Tailscale のログイン用 URL が出る
+# Tailscale がログイン済みかを調べ、まだならログイン用 URL を出す。
+# 前の URL の期限切れなどで URL がなければ、tailscale だけを1回再起動して取り直す。
+ts_field() {
+    printf '%s\n' "$status" | sed -n "s/^  \"$1\": \"\(.*\)\",*\$/\1/p"
+}
 i=0
-while [ $i -lt 15 ]; do
-    url=$("$docker" compose logs tailscale 2>&1 | grep -o 'https://login\.tailscale\.com/a/[A-Za-z0-9]*' | tail -n 1 || true)
-    if [ -n "$url" ]; then
+state=
+while :; do
+    status=$("$docker" compose exec -T tailscale tailscale --socket=/tmp/tailscaled.sock status --json 2>/dev/null || true)
+    state=$(ts_field BackendState)
+    url=$(ts_field AuthURL)
+    if [ "$state" = Running ]; then
+        echo "TAILSCALE_OK: ログイン済み"
+        break
+    elif [ -n "$url" ]; then
         echo "TAILSCALE_LOGIN: $url"
         break
     fi
     i=$((i + 1))
+    if [ $i -eq 15 ]; then
+        "$docker" compose restart tailscale
+    elif [ $i -ge 45 ]; then
+        echo "TAILSCALE_UNKNOWN: ログインの状態を確認できません(${state:-応答なし})"
+        break
+    fi
     sleep 2
 done
 echo "DEPLOY_OK"
