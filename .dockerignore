@@ -1,0 +1,7 @@
+*
+!go.mod
+!cmd
+!device
+!integrations
+!remo
+!web
