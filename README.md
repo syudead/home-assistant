@@ -53,14 +53,13 @@ Windows からは、上の手順の代わりに次のスクリプトでも入れ
 
 **ログイン機能はない**ので、同じ LAN にいる人は誰でも家電を操作できます。ルーターのポート開放や myQNAPcloud でインターネットに公開しないでください。
 
-## 外出先から使う(Tailscale)
+## LAN の外から使う(Tailscale)
 
-標準では入りません。外出先から使いたいときだけ、[Tailscale](https://tailscale.com/) のコンテナを追加します。同じネットワーク(tailnet)に入れた端末からだけ、外出先でも Web UI を開けます。
+`compose.yaml` には [Tailscale](https://tailscale.com/) も入っています。スマートフォンを同じネットワーク(tailnet)に入れると、外出先からも Web UI を開けます。Muse を tailnet に入れて、Web UI の API から家電を呼ぶための土台でもあります。
 
-1. NAS の `/share/Container/home-assistant` に [compose.tailscale.yaml](compose.tailscale.yaml) を置き、`docker compose -f compose.yaml -f compose.tailscale.yaml up -d` を実行する
-2. `tailscale` コンテナのログに出る URL を開き、スマートフォンと同じアカウントでログインする(時間切れになると、コンテナが再起動して新しい URL が出る)
-3. [Tailscale の管理画面](https://login.tailscale.com/admin/machines)で、`home-assistant` の「Disable key expiry」を選ぶ(選ばないと既定では180日で切れる)
-4. スマートフォンの Tailscale をオンにして `http://home-assistant:8123/` を開く
+1. `tailscale` コンテナのログに出る URL を開き、スマートフォンと同じアカウントでログインする(時間切れになると、コンテナが再起動して新しい URL が出る)
+2. [Tailscale の管理画面](https://login.tailscale.com/admin/machines)で、`home-assistant` の「Disable key expiry」を選ぶ(選ばないと既定では180日で切れる)
+3. スマートフォンの Tailscale をオンにして `http://home-assistant:8123/` を開く
 
 - 外出先から開けるのは tailnet に入っている端末だけです。通信は Tailscale が暗号化します。
 - `tailscale funnel` は使わないでください。インターネット全体に公開され、誰でも家電を操作できるようになります。

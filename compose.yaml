@@ -4,7 +4,7 @@ services:
   home-assistant:
     image: ghcr.io/syudead/home-assistant:latest
     # Web UI は、IP アドレスのほかにはこの名前でしか開けない。
-    # サービス名も同じにして、同じネットワークの他のコンテナから届くようにする。
+    # サービス名と Tailscale での名前も同じにして、他のコンテナとスマートフォンから届くようにする。
     hostname: home-assistant
     environment:
       NATURE_REMO_TOKEN: ${NATURE_REMO_TOKEN:?Nature Remo のトークンを設定してください}
@@ -14,3 +14,21 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+  # LAN の外のスマートフォンや Muse から http://home-assistant:8123/ に届かせるための Tailscale。
+  # Web UI のネットワークに同居するので、未ログインや停止中でも LAN からの利用には影響しない。
+  tailscale:
+    image: tailscale/tailscale:stable
+    network_mode: service:home-assistant
+    environment:
+      TS_HOSTNAME: home-assistant
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_BOOT_TIMEOUT: 15m
+    volumes:
+      - tailscale:/var/lib/tailscale
+    restart: unless-stopped
+
+volumes:
+  tailscale:
