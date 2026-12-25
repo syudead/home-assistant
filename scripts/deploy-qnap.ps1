@@ -26,7 +26,8 @@ $tmp = '/tmp/home-assistant-' + [guid]::NewGuid().ToString('N')
 $opt = '-o', 'StrictHostKeyChecking=accept-new'
 # 先頭の空行は、PowerShell が BOM を付けた場合に備えたもの(1行目は捨てる)
 $receive = "umask 077 && mkdir $tmp && cd $tmp && tr -d '\r' | awk -v m=$mark 'BEGIN{f=1} NR==1{next} `$0==m{f++;next} {print > (f)}'"
-$run = "s=; [ `$(id -u) = 0 ] || s=sudo; `$s sh $tmp/2 $tmp/1 $tmp/3; r=`$?; rm -f $tmp/1 $tmp/2 $tmp/3; rmdir $tmp; exit `$r"
+# Tee-Object は行単位で表示するので、改行のない sudo の案内は見えない。代わりに1行出しておく
+$run = "s=; [ `$(id -u) = 0 ] || { s=sudo; echo 'NAS password again (for sudo):'; }; `$s sh $tmp/2 $tmp/1 $tmp/3; r=`$?; rm -f $tmp/1 $tmp/2 $tmp/3; rmdir $tmp; exit `$r"
 
 Write-Host 'NAS のパスワードを入力してください(2〜3回聞かれます。入力中は何も表示されません)'
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
