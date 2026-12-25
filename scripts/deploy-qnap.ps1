@@ -11,13 +11,15 @@ $token = [Environment]::GetEnvironmentVariable('NATURE_REMO_TOKEN', 'User')
 if (-not $token) { throw 'ユーザー環境変数 NATURE_REMO_TOKEN がありません' }
 if (-not $User) { $User = Read-Host 'NAS の管理者のユーザー名' }
 
-# 1回の接続で3つのファイルを送るため、区切り行を挟んで1本にまとめる
+# 1回の接続で4つのファイルを送るため、区切り行を挟んで1本にまとめる
 $mark = '=====' + [guid]::NewGuid().ToString('N')
 $root = Split-Path $PSScriptRoot
 $payload = @(
     [IO.File]::ReadAllText("$root\compose.yaml")
     $mark
     [IO.File]::ReadAllText("$PSScriptRoot\deploy-qnap.sh")
+    $mark
+    [IO.File]::ReadAllText("$PSScriptRoot\update-qnap.sh")
     $mark
     $token.Trim()
 ) -join "`n"
@@ -27,7 +29,7 @@ $opt = '-o', 'StrictHostKeyChecking=accept-new'
 # 先頭の空行は、PowerShell が BOM を付けた場合に備えたもの(1行目は捨てる)
 $receive = "umask 077 && mkdir $tmp && cd $tmp && tr -d '\r' | awk -v m=$mark 'BEGIN{f=1} NR==1{next} `$0==m{f++;next} {print > (f)}'"
 # Tee-Object は行単位で表示するので、改行のない sudo の案内は見えない。代わりに1行出しておく
-$run = "s=; [ `$(id -u) = 0 ] || { s=sudo; echo 'NAS password again (for sudo):'; }; `$s sh $tmp/2 $tmp/1 $tmp/3; r=`$?; rm -f $tmp/1 $tmp/2 $tmp/3; rmdir $tmp; exit `$r"
+$run = "s=; [ `$(id -u) = 0 ] || { s=sudo; echo 'NAS password again (for sudo):'; }; `$s sh $tmp/2 $tmp/1 $tmp/3 $tmp/4; r=`$?; rm -f $tmp/1 $tmp/2 $tmp/3 $tmp/4; rmdir $tmp; exit `$r"
 
 Write-Host 'NAS のパスワードを入力してください(2〜3回聞かれます。入力中は何も表示されません)'
 $OutputEncoding = [Text.UTF8Encoding]::new($false)

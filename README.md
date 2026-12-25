@@ -41,13 +41,15 @@ PC の代わりに、常に動いている NAS などで Web UI を動かせま�
 2. `${NATURE_REMO_TOKEN:?…}` をトークンに置き換えて作成する
 3. `http://<NASのIPアドレス>:8123` を開く
 
-Windows からは、上の手順の代わりに次のスクリプトでも入れられます。更新も同じコマンドです。NAS の SSH を有効にし、PC のユーザー環境変数 `NATURE_REMO_TOKEN` にトークンを保存しておきます。
+Windows からは、上の手順の代わりに次のスクリプトでも入れられます。NAS の SSH を有効にし、PC のユーザー環境変数 `NATURE_REMO_TOKEN` にトークンを保存しておきます。
 
 ```powershell
 .\scripts\deploy-qnap.ps1 -Nas <NASのIPアドレス>
 ```
 
 設定とトークンは NAS の `/share/Container/home-assistant` に置かれます。
+
+このスクリプトは自動更新も登録します。NAS が1時間に1回、新しいイメージの有無を確かめ、変わったときだけダウンロードして入れ替えます。失敗しても次の回まで再試行しません。main に入った変更は、確認なしで NAS に反映されます。スクリプトをもう一度実行するのは、`compose.yaml` かトークンを変えたときだけです。自動更新を止めるには、NAS の `/etc/config/crontab` から `home-assistant/update.sh` の行を消し、`crontab /etc/config/crontab && /etc/init.d/crond.sh restart` を実行します。
 
 コマンドで動かすなら、`compose.yaml` と同じフォルダの `.env` に `NATURE_REMO_TOKEN=…` を書いて `docker compose up -d` を実行します。新しい版にするには `docker compose pull && docker compose up -d` です。
 
