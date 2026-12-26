@@ -1,0 +1,44 @@
+# 音声端末のファームウェアを機種ごとに作る。
+# SDK の標準アバターは Apache-2.0 の対象外なので、Release などで配らず、短期間の成果物にとどめる。
+name: voice
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [voice/build.sh, .github/workflows/voice.yml]
+
+permissions:
+  contents: read
+
+env:
+  SDK_COMMIT: 1c26f96031f60c2d2b5919a69bdad00d8e83db5c
+  # espressif/idf:v6.0.3
+  IDF_IMAGE: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [cores3, cores3lite, stackchan, box3, watcher]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: facebookincubator/muse-gadget-sdk
+          ref: ${{ env.SDK_COMMIT }}
+          path: sdk
+          persist-credentials: false
+      - name: ESP-IDF のイメージを置く場所を空ける
+        run: sudo rm -rf /usr/local/lib/android
+      - name: ビルド
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e BOARD=${{ matrix.board }} "$IDF_IMAGE" \
+            bash -c 'git config --global --add safe.directory "*" && voice/build.sh sdk "$BOARD" out'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-${{ matrix.board }}
+          path: out/voice-${{ matrix.board }}.zip
+          if-no-files-found: error
+          retention-days: 3
