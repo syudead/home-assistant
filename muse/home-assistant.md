@@ -2,6 +2,16 @@
 
 Muse が Tailscale を通して、利用者の自宅にある家電操作の MCP サーバーを呼ぶための手順です。
 
+## はじめに: OSS の Home Assistant とは別物です
+
+接続先の名前は `home-assistant` ですが、OSS の Home Assistant(home-assistant.io)ではなく、[利用者が自作したサーバー](https://github.com/syudead/home-assistant)です。そのため、次のものは**どれも要りません**。利用者に頼まないでください。
+
+- MCP Server 統合の有効化(MCP は最初から `/mcp` で動いています)
+- 長期アクセストークンなど、トークンの発行
+- HTTPS 化(tailnet の中の通信は Tailscale が暗号化しています)
+
+`http://home-assistant:8123/` は人が使う画面です。Muse は画面ではなく、次の `/mcp` を使ってください。OSS の Home Assistant の `/api/states` や `/api/mcp` はありません。
+
 ## 接続先
 
 - MCP サーバー: `http://home-assistant:8123/mcp`(Streamable HTTP)
@@ -14,7 +24,7 @@ Muse が Tailscale を通して、利用者の自宅にある家電操作の MCP
 
 カスタムコネクタに登録できるなら、上の URL を認証なしの Streamable HTTP の MCP サーバーとして登録します。
 
-登録できなければ、次の要求を直接送るスキルを作ってください。セッションや初期化の手順は要らず、1回の POST で完結します。応答は JSON です。`$TAILNET_PROXY` は tailnet 用のプロキシです。`HTTPS_PROXY` と同じホストの、ポート 3130 と案内されています。
+コネクタの登録に HTTPS の URL や認証が求められるなど、登録できないときは、登録をやめて、次の要求を直接送るスキルを作ってください。これだけで操作できます。セッションや初期化の手順は要らず、1回の POST で完結します。応答は JSON です。`$TAILNET_PROXY` は tailnet 用のプロキシです。`HTTPS_PROXY` と同じホストの、ポート 3130 と案内されています。
 
 機器の一覧と状態を見る(家電は動かない):
 
