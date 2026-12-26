@@ -2,7 +2,7 @@
 name: voice
 on:
   push:
-    paths: [voice/**, .github/workflows/voice.yml]
+    paths: [voice/**, "!voice/try/**", "!voice/README.md", .github/workflows/voice.yml]
   workflow_dispatch:
 
 permissions:

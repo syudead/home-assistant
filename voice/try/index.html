@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>Hey Muse の反応テスト</title>
+<meta name="claude:search" content="マイクに向かって「Hey Muse」と呼び、音声端末の検出器が反応するかをその場で確かめるページ。声ごとに反応の有無と手応えを出し、録音したファイルでも試せる。ウェイクワード、呼びかけの検出テスト。白地に朱色の大きなグラフ。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@800&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#141110,#fff);--hot:#ff4a1c;--soft:light-dark(#f3efed,#241b18);--dim:light-dark(#655c58,#b9aca6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New","Hiragino Sans","Yu Gothic UI",sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:auto}
+header{padding:24px 16px 8px}
+h1{font:800 clamp(34px,8vw,52px)/1.05 "Sofia Sans Condensed","Zen Kaku Gothic New",sans-serif;margin:0 0 8px}
+p{margin:0;max-width:60ch}
+#stage{position:relative;height:min(46vh,420px);margin-top:12px;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#say{position:absolute;left:16px;top:12px;font-size:clamp(24px,6vw,40px);font-weight:700;line-height:1.2;text-wrap:balance;max-width:80%}
+.row{display:flex;flex-wrap:wrap;gap:12px;padding:16px}
+button,label{font-family:inherit;font-size:17px;font-weight:700;line-height:1.2;min-height:52px;padding:14px 22px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center}
+#go{background:var(--ink);color:var(--bg)}
+button:focus-visible,label:focus-within{outline:3px solid var(--hot);outline-offset:3px}
+button[disabled]{opacity:.45;cursor:default}
+input{position:absolute;opacity:0;width:1px;height:1px}
+section{padding:8px 16px 40px}
+h2{font-size:22px;line-height:1.3;margin:16px 0 8px}
+#list{list-style:none;margin:0;padding:0}
+#list li{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:4px 12px;padding:12px 0;border-top:1px solid var(--soft);align-items:center}
+#list b{font-size:18px}
+.bar{background:var(--soft);height:20px;position:relative}
+.bar i{display:block;height:100%;background:var(--ink)}.hit .bar i{background:var(--hot)}
+.bar s{position:absolute;top:-4px;bottom:-4px;left:calc(22%/.6);width:2px;background:var(--ink)}
+small{color:var(--dim);font-size:14px;grid-column:2}
+</style></head><body><main>
+<header><h1>Hey Muse の反応テスト</h1>
+<p>届く音声端末と同じ検出器を、このページの中で動かします。音はどこにも送りません。</p></header>
+<div id="stage"><canvas id="graph" aria-hidden="true"></canvas><div id="say" role="status">検出器を読み込んでいます</div></div>
+<div class="row"><button id="go" disabled>マイクで試す</button>
+<label>録音したファイルで試す<input id="file" type="file" accept="audio/*,video/mp4,.m4a,.wav,.mp3,.ogg,.webm"></label></div>
+<section><h2 id="sum">「Hey Muse」を、2秒ほど空けて10回言ってみてください</h2>
+<p>英語の発音と、普段どおりの「ヘイミューズ」の両方を試すと、違いが分かります。</p>
+<ul id="list"></ul></section>
+</main>
+<script src="wake.js"></script><script src="detect.js"></script>
+<script>{
+const $ = id => document.getElementById(id);
+const TOP = 0.6;                          // グラフの上端の手応え
+const scores = [];
+let judge, stream, context, total = 0, caught = [0, 0, 0], flash = 0;
+
+function draw() {
+  const c = $('graph'), k = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * k || c.height !== h * k) { c.width = w * k; c.height = h * k; }
+  const g = c.getContext('2d'), style = getComputedStyle(document.documentElement);
+  const color = name => { const p = document.createElement('i'); p.style.color = `var(${name})`; c.after(p); const v = getComputedStyle(p).color; p.remove(); return v; };
+  g.setTransform(k, 0, 0, k, 0, 0);
+  g.fillStyle = color(performance.now() < flash ? '--hot' : '--soft');
+  g.fillRect(0, 0, w, h);
+  const step = 4, shown = scores.slice(-Math.ceil(w / step)), y = v => h - Math.min(1, v / TOP) * h * 0.72;
+  g.fillStyle = performance.now() < flash ? '#fff' : '#ff4a1c';
+  shown.forEach((v, i) => g.fillRect(w - (shown.length - i) * step, y(v), step + 0.5, h));
+  g.fillStyle = color('--ink');
+  g.fillRect(0, y(LEVELS[1].cutoff), w, 2);
+  g.font = '700 14px sans-serif';
+  g.textAlign = 'right';
+  g.fillText('ここを超えると反応', w - 16, y(LEVELS[1].cutoff) - 8);
+}
+new ResizeObserver(draw).observe($('stage'));
+let waiting = false;
+const redraw = () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; draw(); }); } };
+
+function onVoice(v) {
+  total++;
+  v.hits.forEach((h, i) => caught[i] += h);
+  const li = document.createElement('li'), b = document.createElement('b'), bar = document.createElement('div'),
+    fill = document.createElement('i'), mark = document.createElement('s'), note = document.createElement('small');
+  b.textContent = v.hits[1] ? '反応した' : '反応なし';
+  li.className = v.hits[1] ? 'hit' : '';
+  bar.className = 'bar';
+  fill.style.width = Math.min(100, v.peak / TOP * 100) + '%';
+  bar.append(fill, mark);
+  const others = [v.hits[0] !== v.hits[1] && (v.hits[0] ? '感度「低」でも反応' : '感度「低」では反応なし'),
+    v.hits[2] !== v.hits[1] && '感度「高」なら反応'].filter(Boolean);
+  note.textContent = [`${total}回目`, `手応え ${Math.round(v.peak * 100)}(反応は${LEVELS[1].cutoff * 100}から)`, ...others].join('、');
+  li.append(b, bar, note);
+  $('list').prepend(li);
+  $('sum').textContent = `${total}回の声のうち${caught[1]}回反応(感度を高くすると${caught[2]}回)`;
+  if (v.hits[1]) { $('say').textContent = '反応しました'; flash = performance.now() + 900; setTimeout(redraw, 950); }
+  else $('say').textContent = '聞こえましたが、反応しませんでした';
+  redraw();
+}
+
+function start() { scores.length = 0; judge.reset(); }
+
+function stop(text) {
+  stream?.getTracks().forEach(t => t.stop());
+  context?.close();
+  stream = context = null;
+  $('go').textContent = 'マイクで試す';
+  $('say').textContent = text;
+}
+
+$('go').addEventListener('click', async () => {
+  if (stream) return stop('止めました');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+  } catch (e) {
+    $('say').textContent = e.name === 'NotFoundError' ? 'マイクが見つかりません'
+      : 'マイクを使えません。許可するか、Claude のアプリではなくブラウザで開くか、録音したファイルで試してください';
+    return;
+  }
+  // 16 kHz への変換はブラウザに任せる
+  context = new AudioContext({ sampleRate: RATE });
+  try {
+    const input = context.createMediaStreamSource(stream), tap = context.createScriptProcessor(1024, 1, 1);
+    tap.onaudioprocess = e => { if (stream) judge.feed(e.inputBuffer.getChannelData(0)); };
+    input.connect(tap).connect(context.destination);
+  } catch (e) { return stop('このブラウザでは使えません。Chrome か Edge か Safari で開いてください'); }
+  await context.resume();
+  start();
+  stream.getAudioTracks()[0].addEventListener('ended', () => stream && stop('マイクが外れました'));
+  $('go').textContent = '止める';
+  $('say').textContent = '「Hey Muse」と呼んでください';
+});
+
+$('file').addEventListener('change', async () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  if (stream) stop('');
+  $('say').textContent = '録音を調べています';
+  let audio;
+  try { audio = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await file.arrayBuffer()); }
+  catch (e) { $('say').textContent = 'このファイルは音声として読めません'; return; }
+  const mono = new Float32Array(audio.length);
+  for (let c = 0; c < audio.numberOfChannels; c++) audio.getChannelData(c).forEach((v, i) => mono[i] += v / audio.numberOfChannels);
+  start();
+  const before = total;
+  judge.feed(new Float32Array(RATE));
+  judge.feed(mono);
+  judge.finish();
+  if (total === before) $('say').textContent = '録音に声が見つかりません';
+});
+
+loadWake().then(wake => {
+  judge = new Judge(wake, s => { scores.push(s.score); if (scores.length > 2000) scores.splice(0, 1000); redraw(); }, onVoice);
+  $('go').disabled = false;
+  $('say').textContent = 'ボタンを押して呼びかけてください';
+}).catch(() => { $('say').textContent = '検出器を読み込めませんでした。ページを開き直してください'; });
+}</script>
+</body></html>

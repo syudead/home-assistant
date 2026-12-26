@@ -1,0 +1,31 @@
+# 「Hey Muse」の反応をブラウザで試すページの検出器を作り、合成音声で試す。
+name: voice-try
+on:
+  push:
+    paths: [voice/try/**, .github/workflows/voice-try.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sdk=$(sed -n 's/^ARG SDK=//p' voice/Dockerfile)
+          git init -q ../sdk && cd ../sdk
+          git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD
+          mkdir ../out
+      - run: >
+          docker run --rm -v "$PWD/..:/w" emscripten/emsdk:4.0.10
+          "/w/$(basename "$PWD")/voice/try/build.sh" /w/sdk /w/out
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends sox
+          python3 -m venv ../piper && ../piper/bin/pip -q install piper-tts==1.3.0
+          cd ../out
+          say() { ../piper/bin/python -m piper -m "$1" -f raw.wav -- "$2" && sox raw.wav -r 16000 -c 1 -b 16 "$3" pad 1.5 1.5; }
+          for v in en_US-lessac-medium en_US-amy-medium; do ../piper/bin/python -m piper.download_voices $v; done
+          say en_US-lessac-medium "Hey Muse." a.wav; say en_US-amy-medium "Hey Muse." b.wav
+          say en_US-lessac-medium "What time is it now?" c.wav; say en_US-amy-medium "Turn off the lights, please." d.wav
+          node "$GITHUB_WORKSPACE/voice/try/test.cjs" wake.js a.wav b.wav --not c.wav d.wav

@@ -44,6 +44,10 @@ NAS に Bluetooth は要りません。PC は暗号化されたやり取りを�
 
 SDK を標準の設定で動かすと、Muse がその機械でコマンドを実行できます。この端末ではそれを外してあり、Muse が NAS を操作することはできません。
 
+## 端末がなくても反応を試す
+
+[try/](try/) は、同じ検出器をブラウザで動かし、PC やスマートフォンのマイクか録音したファイルで「Hey Muse」への反応を確かめるページです。`try/build.sh` で検出器 `wake.js` を作り、`index.html`、`detect.js` と同じ場所に置いて開きます。
+
 ## テスト
 
 GitHub Actions([voice.yml](../.github/workflows/voice.yml))が、`voice/` を変えるたびに次を確かめ、main では `ghcr.io/syudead/home-assistant:voice` に公開します。
