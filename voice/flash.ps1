@@ -69,13 +69,13 @@ try {
     Expand-Archive $Zip "$work\firmware"
 
     # 元のファームウェアに戻せるよう、最初の1回だけ全体を退避する
-    $mac = Invoke-Esptool read-mac | Select-String 'MAC:\s+([0-9a-fA-F:]{17})' | Select-Object -First 1
+    $mac = Invoke-Esptool --after no-reset read-mac | Select-String 'MAC:\s+([0-9a-fA-F:]{17})' | Select-Object -First 1
     if (-not $mac) { throw '端末の MAC アドレスを読めませんでした' }
     $backup = Join-Path $BackupDir (($mac.Matches[0].Groups[1].Value -replace ':', '') + '.bin')
     if (-not (Test-Path $backup)) {
         New-Item -ItemType Directory -Force $BackupDir | Out-Null
         Write-Host '元のファームウェアを退避しています(数分かかります)'
-        Invoke-Esptool read-flash 0 ALL "$backup.part"
+        Invoke-Esptool --after no-reset read-flash 0 ALL "$backup.part"
         Move-Item "$backup.part" $backup
     }
 
