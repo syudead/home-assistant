@@ -1,45 +1,64 @@
-# 音声端末のファームウェアを機種ごとに作る。
-# SDK の標準アバターは Apache-2.0 の対象外なので、Release などで配らず、短期間の成果物にとどめる。
+# 音声端末のイメージを作り、仮想の音声機器と模擬の Muse で試してから、main のときだけ公開する。
 name: voice
 on:
-  workflow_dispatch:
   push:
-    branches-ignore: [main]
-    paths: [voice/build.sh, .github/workflows/voice.yml]
+    paths: [voice/**, .github/workflows/voice.yml]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  SDK_COMMIT: 1c26f96031f60c2d2b5919a69bdad00d8e83db5c
-  # espressif/idf:v6.0.3
-  IDF_IMAGE: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
-
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        board: [cores3, cores3lite, stackchan, box3, watcher]
+  image:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/syudead/home-assistant:voice
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: facebookincubator/muse-gadget-sdk
-          ref: ${{ env.SDK_COMMIT }}
-          path: sdk
-          persist-credentials: false
-      - name: ESP-IDF のイメージを置く場所を空ける
-        run: sudo rm -rf /usr/local/lib/android
-      - name: ビルド
+      - name: 道具と、音声機能のあるカーネルを入れる
         run: |
-          docker run --rm -v "$PWD:/work" -w /work -e BOARD=${{ matrix.board }} "$IDF_IMAGE" \
-            bash -c 'git config --global --add safe.directory "*" && voice/build.sh sdk "$BOARD" out'
-      - uses: actions/upload-artifact@v4
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends alsa-utils sox open-jtalk open-jtalk-mecab-naist-jdic \
+            hts-voice-nitech-jp-atr503-m001 virtme-ng qemu-system-x86 linux-image-generic
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
-          name: voice-${{ matrix.board }}
-          path: out/voice-${{ matrix.board }}.zip
-          if-no-files-found: error
-          retention-days: 3
+          context: voice
+          load: true
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.source=https://github.com/syudead/home-assistant
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: SDK のテスト部品を取り出す
+        run: |
+          sdk=$(sed -n 's/^ARG SDK=//p' voice/Dockerfile)
+          git init -q ../sdk && cd ../sdk
+          git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD
+      - name: 端末のプログラムのテスト
+        run: |
+          python3 -m venv ../venv && ../venv/bin/pip -q install "../sdk/linux[voice,test]"
+          SDK_TESTS=$PWD/../sdk/linux/tests ../venv/bin/python -m pytest -q voice/tests
+      - name: 呼びかけから返事まで
+        run: bash voice/tests/e2e.sh "$IMAGE" ../sdk/linux/tests
+      - if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: github.ref == 'refs/heads/main'
+        run: docker push "$IMAGE"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 登録用の Bluetooth の部品が Windows で組み立てられるか
+        shell: pwsh
+        run: |
+          $out = ./voice/setup.ps1 -CheckOnly *>&1 | Out-String
+          foreach ($l in $out -split "`r?`n" | Where-Object { $_ } | Select-Object -First 20) { "::notice title=windows::$l" }
+          if ($out -notmatch 'BRIDGE_OK') { exit 1 }

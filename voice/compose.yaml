@@ -1,0 +1,28 @@
+# QNAP につないだ reSpeaker で「Hey Muse」を待ち受ける音声端末。入れ方は voice/README.md を参照。
+name: home-assistant-voice
+services:
+  voice:
+    image: ghcr.io/syudead/home-assistant:voice
+    init: true
+    environment:
+      # voice-call に足す引数。例: --full-duplex(返事の途中でも話しかけられる)、--wake-sensitivity high
+      VOICE_ARGS: ${VOICE_ARGS:-}
+    volumes:
+      # Muse への登録。これがあれば家の Muse と話せるので、よそへ写さないこと
+      - state:/var/lib/musegadget
+      # 抜き差ししても見えるように、機器のファイルではなくフォルダごと渡す
+      - type: bind
+        source: /dev/snd
+        target: /dev/snd
+        bind:
+          create_host_path: false
+    # 116 は ALSA の音声機器。ほかの機器には触れない
+    device_cgroup_rules: ["c 116:* rw"]
+    tmpfs: [/tmp]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  state:

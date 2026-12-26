@@ -113,7 +113,7 @@ homectl press テレビ 電源
 - `cmd/home-assistant/` Web UI を起動するサーバー
 - `cmd/homectl/` CLI
 - `scripts/` QNAP へ入れるスクリプト
-- `voice/` 「Hey Muse」で呼べる音声端末のファームウェアを作り、書き込む([手順](voice/README.md))
+- `voice/` 「Hey Muse」で話せる音声端末([手順](voice/README.md))
 - `muse/` Muse などの AI エージェントに読ませる操作手順
 
 ### 機器を足すとき

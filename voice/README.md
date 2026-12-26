@@ -1,48 +1,54 @@
 # 音声端末
 
-[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) で作る、声で家電を操作する端末です。「Hey Muse」と呼ぶと Muse との通話が始まり、声で返事します。家電は、Muse が[この家の MCP サーバー](../README.md#muse-から操作する)を呼んで動かします。
+「Hey Muse」と呼ぶと Muse との通話が始まり、声で返事する端末です。家電は、Muse が[この家の MCP サーバー](../README.md#muse-から操作する)を呼んで動かします。
 
-SDK 本体は変更せず、ウェイクワード、音声通話、日本語字幕を有効にしてビルドします。実機ではまだ確かめていません。
+USB の [reSpeaker XVF3800](https://wiki.seeedstudio.com/respeaker_xvf3800_introduction/) を QNAP につなぎ、[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) の Linux 版をコンテナで動かします。呼びかけの検出はコンテナの中だけで行い、検出するまで音声は外に送りません。
 
-## 対応機種
+仮想の音声機器と模擬の Muse で試しています。実機ではまだ確かめていません。
 
-| 機種 | 名前 |
+## 用意するもの
+
+- QNAP(x86-64)と reSpeaker XVF3800
+- スピーカー。reSpeaker には付いていないので、本体の 3.5 mm 端子か JST 端子につなぐ。別の機器から音を出すと、エコーを消せない
+- Bluetooth のある Windows PC。登録のときに1回だけ使う
+- Muse アプリと、[SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)
+
+## 入れ方
+
+1. reSpeaker を QNAP の USB につなぐ
+2. SDK トークンを、PC のユーザー環境変数 `MUSE_SDK_TOKEN` に保存する
+3. PC で次を実行し、案内が出たらスマートフォンの Muse アプリで端末を追加する
+
+```powershell
+.\voice\setup.ps1 -Nas <NASのIPアドレス>
+```
+
+スクリプトは NAS の `/share/Container/home-assistant-voice` に設定を置き、登録し、待ち受けを始めます。`home-assistant` と同じく、NAS が1時間に1回だけ新しい版を確かめて入れ替えます。
+
+NAS に Bluetooth は要りません。PC は暗号化されたやり取りを中継するだけで、登録の情報は NAS にだけ残ります。
+
+## 使い方
+
+- 「Hey Muse」は英語の発音で呼ぶ。SDK の検出器は英語の声だけで作られていて、合成音声では英語の発音なら5人中4〜5人に反応したが、日本語の声のカタカナ読み「ヘイミューズ」には6回とも反応しなかった
+- 「Hey Muse」のあと、続けて用件を話す。接続中に話した分も Muse に届く
+- 話しかけずに5秒たつか、会話が45秒途切れると通話が終わり、待ち受けに戻る
+- 低い音が2つ鳴ったら、Muse につながらなかったので、呼び直す
+- 本体のミュートボタンを押すと、マイクの音が送られなくなる
+
+`/share/Container/home-assistant-voice/.env` の `VOICE_ARGS` で、待ち受けの引数を足せます。
+
+| 引数 | 効果 |
 |---|---|
-| M5Stack CoreS3 | `cores3` |
-| M5Stack CoreS3 Lite | `cores3lite` |
-| M5Stack Stack-Chan | `stackchan` |
-| Espressif ESP32-S3-BOX-3 | `box3` |
-| Seeed SenseCAP Watcher | `watcher` |
+| `--full-duplex` | 返事の途中でも話しかけられる。スピーカーを reSpeaker につないだときだけ使う |
+| `--wake-sensitivity high` | 呼びかけに気づきやすくなるが、誤検出も増える(`low` は逆) |
 
-Watcher は、SDK の開発元がウェイクワードからの通話を実測している唯一の機種です。ただし `flash.ps1` では書き込めません。先に出荷時データを退避する必要があるので、[SDK の手順](https://github.com/facebookincubator/muse-gadget-sdk/blob/main/esp32/devices/README.md)に従ってください。
+SDK を標準の設定で動かすと、Muse がその機械でコマンドを実行できます。この端末ではそれを外してあり、Muse が NAS を操作することはできません。
 
-## ファームウェアを作る
+## テスト
 
-GitHub Actions の「voice」を実行すると、機種ごとの `voice-<機種>.zip` ができます(3日で消えます)。SDK トークンは入りません。手元で作るなら、ESP-IDF v6.0.3 の環境で `voice/build.sh <SDK のフォルダ> <機種> <出力先>` を実行します。
+GitHub Actions([voice.yml](../.github/workflows/voice.yml))が、`voice/` を変えるたびに次を確かめ、main では `ghcr.io/syudead/home-assistant:voice` に公開します。
 
-SDK を新しくするときは、`.github/workflows/voice.yml` の `SDK_COMMIT` を変えます。
-
-## 書き込む
-
-1. [SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を発行し、PC に保存する(コミットや共有はしないこと)
-
-   ```powershell
-   [Environment]::SetEnvironmentVariable("MUSE_SDK_TOKEN", (Read-Host "token"), "User")
-   ```
-
-2. 端末を USB でつなぎ、書き込む
-
-   ```powershell
-   .\voice\flash.ps1 -Zip voice-cores3.zip -Port COM3
-   ```
-
-   最初の1回は、元のファームウェアを `%LOCALAPPDATA%\home-assistant\voice-backup` に退避します。更新では、ペアリングと Wi-Fi の設定は残ります。
-
-3. Muse アプリの Settings > Devices > Developer mode で「Allow community devices」をオンにし、「+」から `MuseGadget-…` を追加する。Wi-Fi は 2.4 GHz を選ぶ
-
-## 使うときの注意
-
-- 起動の言葉は「Hey Muse」だけです。
-- 待ち受け中の音声は端末の外に出ません。呼びかけを検出すると、通話が終わるまでマイクの音声を Muse に送ります。聞き間違いで始まることもあります。静かな状態が45秒続くか、ボタンを押すと終わります。
-- Muse が話している間はマイクが閉じるので、割り込んで話せません。
-- 待ち受けは、端末の Settings > Sound > Wake word で止められます。
+- 合成音声の「Hey Muse」に反応し、日本語の普段の会話には反応しない
+- 呼びかけから、用件が Muse に届き、返事がスピーカーに出て、待ち受けに戻る
+- PC の Bluetooth を中継した登録と、期限の近いトークンの更新
+- 登録用の部品が Windows で組み立てられる

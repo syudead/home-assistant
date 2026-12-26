@@ -3,6 +3,8 @@ name: image
 on:
   push:
     branches: [main]
+    # NAS は新しいイメージが出るたびに入れ替えて再起動するので、中身に関わらない変更では作らない
+    paths-ignore: [voice/**, "**.md", .gitignore, .github/workflows/**]
   pull_request:
 
 permissions:
