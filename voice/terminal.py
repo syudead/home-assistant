@@ -27,6 +27,8 @@ CARD = os.environ.get("VOICE_CARD") or "Array"
 TOKEN_CHECK_S = 600
 RETRY_MIN_S = 5
 RETRY_MAX_S = 60
+CHILD = [sys.executable, "-m", "musegadget"]
+MISSING = f"音声機器 {CARD} が見つかりません。USB の接続を確かめてください"
 
 
 class NoCommands:
@@ -67,6 +69,13 @@ def card_present():
     return f": {CARD} [" in listed
 
 
+def play(wav):
+    try:
+        subprocess.run(["aplay", "-q"], input=wav, timeout=10, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def error_tone():
     """通話につながらなかったことを知らせる、低い2音。"""
     rate = 24000
@@ -76,16 +85,13 @@ def error_tone():
     with wave.open(out, "wb") as w:
         w.setparams((1, 2, rate, 0, "NONE", ""))
         w.writeframes(struct.pack(f"<{len(samples)}h", *samples))
-    try:
-        subprocess.run(["aplay", "-q"], input=out.getvalue(), timeout=10, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    play(out.getvalue())
 
 
 async def listen(link, vm_id):
     """待ち受けと通話を、終わるまで続ける。戻り値は (1度でも待ち受けたか, 通話の途中で終わったか)。"""
     child = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "musegadget", "voice-call", "--vm-id", vm_id, "--live", "--wake-word",
+        *CHILD, "voice-call", "--vm-id", vm_id, "--live", "--wake-word",
         *shlex.split(os.environ.get("VOICE_ARGS", "")), stdout=asyncio.subprocess.PIPE)
 
     async def follow_vm():
@@ -122,9 +128,9 @@ async def terminal(link):
     delay = RETRY_MIN_S
     while True:
         if link.vm_id is None:
-            waiting = "Muse につながるのを待っています(未登録なら setup.ps1 で登録してください)"
+            waiting = "Muse につながるのを待っています(未登録なら先に登録してください)"
         elif not await asyncio.to_thread(card_present):
-            waiting = f"音声機器 {CARD} が見つかりません。USB の接続を確かめてください"
+            waiting = MISSING
         else:
             waiting = None
         if waiting:

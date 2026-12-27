@@ -44,6 +44,18 @@ NAS に Bluetooth は要りません。PC は暗号化されたやり取りを�
 
 SDK を標準の設定で動かすと、Muse がその機械でコマンドを実行できます。この端末ではそれを外してあり、Muse が NAS を操作することはできません。
 
+## Windows の PC で動かす
+
+reSpeaker がなくても、PC のマイクとスピーカーで同じ端末を動かせます。WSL も Docker も要りません。
+
+1. SDK トークンを、ユーザー環境変数 `MUSE_SDK_TOKEN` に保存する
+2. `.\voice\pc.ps1` を実行し、案内が出たらスマートフォンの Muse アプリで端末を追加する(初回だけ)
+3. 「Hey Muse」と呼び、続けて用件を話す。止めるには Ctrl+C を押す
+
+使うものは `%LOCALAPPDATA%\HomeAssistantVoice` にだけ置き、Windows の設定は変えません。やめるときは、Muse アプリで端末を削除し、このフォルダを消します。`state` フォルダには Muse への登録が入っているので、よそへ写さないでください。
+
+返事の途中で話しかけられるようにするには、ヘッドホンを使い、`$env:VOICE_ARGS = '--full-duplex'` を設定してから実行します。
+
 ## 端末がなくても反応を試す
 
 [try/](try/) は、同じ検出器をブラウザで動かし、PC やスマートフォンのマイクか録音したファイルで「Hey Muse」への反応を確かめるページです。`try/build.sh` で検出器 `wake.js` を作り、`index.html`、`detect.js` と同じ場所に置いて開きます。

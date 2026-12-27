@@ -22,7 +22,7 @@ OUT = Path(os.environ.get("FAKE_MUSE_DIR", "/tmp"))
 
 
 def note(text):
-    with open(OUT / "muse.log", "a") as f:
+    with open(OUT / "muse.log", "a", encoding="utf-8") as f:
         f.write(text + "\n")
 
 
@@ -116,6 +116,8 @@ def install():
 
 if os.environ.get("FAKE_MUSE_DIR"):
     try:
+        if os.name == "nt":
+            import windows  # noqa: F401  SDK を読み込めるようにする
         if importlib.util.find_spec("pytest") is None:
             sys.modules["pytest"] = MagicMock()     # 端末のイメージには入っていない。SDK のテスト部品が読み込むだけ
         install()
