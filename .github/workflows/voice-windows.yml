@@ -61,6 +61,10 @@ jobs:
           $tail = ($log.Trim() -split "`r?`n" | Select-Object -Last 70) -join '%0A'
           if ($code) { "::error title=pytest::$tail"; exit 1 }
           "::notice title=pytest::$tail"
+          # 公開済みの検出器をダウンロードする、本番と同じ入れ方でも通るか
+          Remove-Item "$root\ready.txt"
+          $log = ./voice/pc.ps1 -PrepareOnly *>&1 | Out-String
+          if ($log -notmatch 'PREPARED') { "::error title=download::" + ($log.Trim() -replace "`r?`n", '%0A'); exit 1 }
 
   release:
     needs: windows

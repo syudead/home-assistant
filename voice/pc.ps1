@@ -61,7 +61,7 @@ if (-not (Test-Path $ready) -or (Get-Content $ready -Raw).Trim() -ne $versions) 
     if ($Library) { Copy-Item $Library "$root\muse_wakeword.dll" }
     else {
         Move-Item -Force (Get-Verified 'https://github.com/syudead/home-assistant/releases/download/wakeword-windows-1/muse_wakeword.dll' `
-            '@DLLHASH@') "$root\muse_wakeword.dll"
+            'e14f1a3ae70c092a5d070761ed4a4d15f132d3037bc1e1abf56d758e15159f61') "$root\muse_wakeword.dll"
     }
     Set-Content $ready $versions
 }
