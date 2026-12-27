@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # pc.ps1 がダウンロードする検出器。作り直すときは番号を上げ、pc.ps1 の番号とハッシュも変える
+  RELEASE: wakeword-windows-1
+
 jobs:
   library:
     runs-on: ubuntu-24.04
@@ -31,7 +35,7 @@ jobs:
           sox raw.wav -r 24000 -c 1 -b 16 out/wake.wav pad 1.5 3
           cp -r ../sdk/linux/tests out/sdk-tests
           cp -r ../sdk/protocols out/protocols
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with: {name: library, path: out, retention-days: 1}
 
   windows:
@@ -39,7 +43,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with: {name: library, path: out}
       - shell: pwsh
         run: |
@@ -57,3 +61,21 @@ jobs:
           $tail = ($log.Trim() -split "`r?`n" | Select-Object -Last 70) -join '%0A'
           if ($code) { "::error title=pytest::$tail"; exit 1 }
           "::notice title=pytest::$tail"
+
+  release:
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {name: library, path: out}
+      - name: まだなければ公開する
+        run: |
+          gh release view "$RELEASE" >/dev/null 2>&1 && exit 0
+          gh release create "$RELEASE" out/muse_wakeword.dll --prerelease --title "「Hey Muse」の検出器(Windows)" \
+            --target "$GITHUB_SHA" --notes "voice/pc.ps1 が使う部品です。[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)(Apache License 2.0)の検出器を、変更せずに Windows 用に組み立てたものです。"
+          echo "::notice title=release::$(sha256sum out/muse_wakeword.dll)"
