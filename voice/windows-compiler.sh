@@ -13,7 +13,7 @@ case " $* " in
         case $a in *.o) objects+=("$a") ;; esac
         prev=$a
     done
-    $tool-g++ -shared -static -s -o "$DLL" "${objects[@]}"
+    $tool-g++ -shared -static -s -o "$DLL" "${objects[@]}" -lwinpthread
     : > "$out" ;;
 *"ww_run.c "*)                          # 確認用のコマンドは要らない
     prev=; for a; do [ "$prev" != -o ] || : > "$a"; prev=$a; done ;;
