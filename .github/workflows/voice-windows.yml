@@ -1,0 +1,59 @@
+# Windows の PC で動かす音声端末の検出器を作り、模擬の Muse と通話できるかを Windows で試す。
+name: voice-windows
+on:
+  push:
+    paths: [voice/*, voice/tests/*, "!voice/README.md", .github/workflows/voice-windows.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends g++-mingw-w64-x86-64 sox
+          sdk=$(sed -n 's/^ARG SDK=//p' voice/Dockerfile)
+          git init -q ../sdk
+          (cd ../sdk && git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD)
+          mkdir out
+          export CC=$PWD/voice/windows-compiler.sh CXX=$PWD/voice/windows-compiler.sh STRIP=true DLL=$PWD/out/muse_wakeword.dll
+          bash ../sdk/linux/wakeword/build.sh --out ../work > log 2>&1 ||
+            { echo "::error title=dll::$(tail -n 40 log | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          sum=$(sha256sum out/muse_wakeword.dll | cut -d' ' -f1)
+          echo "::notice title=dll::$sum $(stat -c %s out/muse_wakeword.dll)"
+          python3 -m venv ../piper && ../piper/bin/pip -q install piper-tts==1.3.0
+          ../piper/bin/python -m piper.download_voices en_US-amy-medium
+          ../piper/bin/python -m piper -m en_US-amy-medium -f raw.wav -- "Hey Muse. What time is it now?"
+          sox raw.wav -r 24000 -c 1 -b 16 out/wake.wav pad 1.5 3
+          cp -r ../sdk/linux/tests out/sdk-tests
+          cp -r ../sdk/protocols out/protocols
+      - uses: actions/upload-artifact@v4
+        with: {name: library, path: out, retention-days: 1}
+
+  windows:
+    needs: library
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: {name: library, path: out}
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = ./voice/pc.ps1 -PrepareOnly -Library "$PWD\out\muse_wakeword.dll" *>&1 | Out-String
+          if ($log -notmatch 'PREPARED') { "::error title=prepare::" + ($log.Trim() -replace "`r?`n", '%0A'); exit 1 }
+          $root = "$env:LOCALAPPDATA\HomeAssistantVoice"
+          & "$root\python\python.exe" -m pip install -q pytest
+          $env:MUSE_WAKEWORD_LIBRARY = "$root\muse_wakeword.dll"
+          $env:SDK_TESTS = "$PWD\out\sdk-tests"
+          $env:WAKE_WAV = "$PWD\out\wake.wav"
+          $env:PYTHONUTF8 = '1'
+          $log = & "$root\python\python.exe" -m pytest -q -rs voice/tests 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          $tail = ($log.Trim() -split "`r?`n" | Select-Object -Last 70) -join '%0A'
+          if ($code) { "::error title=pytest::$tail"; exit 1 }
+          "::notice title=pytest::$tail"

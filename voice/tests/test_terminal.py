@@ -6,12 +6,16 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 from pathlib import Path
 
 import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), os.environ["SDK_TESTS"]]
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import windows  # noqa: F401  SDK を読み込めるようにする
 
 import terminal  # noqa: E402
 import test_pairing  # noqa: E402
@@ -89,7 +93,8 @@ def test_pairing_through_the_pc_bridge(state, monkeypatch):
     assert box.readline() == "result paired\n"
     assert json.loads((state / config.PAIRING_FILE).read_text())["access_token"] == "a"
     saved = state / config.SDK_TOKEN_FILE
-    assert saved.read_text() == TOKEN and saved.stat().st_mode & 0o077 == 0
+    assert saved.read_text() == TOKEN
+    assert WINDOWS or saved.stat().st_mode & 0o077 == 0
 
 
 def test_muse_gets_no_commands(state):
@@ -123,18 +128,51 @@ def test_terminal_connects_and_waits_for_the_microphone(state):
     config.save_pairing({"access_token": "a", "refresh_token": "r", "token_type": "device",
                          "node_id": "gadget-abcdef", "access_token_saved_at": int(time.time())})
     env = {**os.environ, "FAKE_MUSE_DIR": str(state), "VOICE_CARD": "NoSuchCard",
-           "PYTHONPATH": f"{HERE}:{os.environ['SDK_TESTS']}"}
-    child = subprocess.Popen([sys.executable, str(HERE.parent / "terminal.py")], env=env,
-                             stderr=subprocess.PIPE, text=True)
+           "PYTHONPATH": os.pathsep.join([str(HERE), str(HERE.parent), os.environ["SDK_TESTS"]])}
+    child = subprocess.Popen([sys.executable, str(HERE.parent / ("windows.py" if WINDOWS else "terminal.py")), "run"], env=env,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8")
     timer = threading.Timer(30, child.kill)
     timer.start()
     for text in child.stderr:
-        if "NoSuchCard" in text:
+        if "見つかりません" in text:
             break
     else:
         pytest.fail("待機の案内が出ない")
     child.terminate()
-    assert child.wait() == 0
+    assert child.wait() == 0 or WINDOWS        # Windows では、止めるときに片付けをしない
     timer.cancel()
-    registered = json.loads((state / "muse.log").read_text().splitlines()[0].partition(" ")[2])
+    registered = json.loads((state / "muse.log").read_text(encoding="utf-8").splitlines()[0].partition(" ")[2])
     assert registered["display_name"] == "音声端末" and not registered.get("commands_v2")
+
+
+def test_a_wake_word_starts_a_call_and_plays_the_reply(state, tmp_path):
+    """本物の検出器で WAV の呼びかけに気づき、模擬の Muse と通話し、返事を受け取る。"""
+    if not (wake := os.environ.get("WAKE_WAV")):
+        pytest.skip("WAKE_WAV がない")
+    config.save_pairing({"access_token": "a", "refresh_token": "r", "token_type": "device",
+                         "node_id": "gadget-abcdef", "access_token_saved_at": int(time.time())})
+    env = {**os.environ, "FAKE_MUSE_DIR": str(state),
+           "PYTHONPATH": os.pathsep.join([str(HERE), str(HERE.parent), os.environ["SDK_TESTS"]])}
+    command = [str(HERE.parent / "windows.py"), "musegadget"] if WINDOWS else ["-m", "musegadget"]
+    done = subprocess.run([sys.executable, *command, "voice-call", "--vm-id", "fake-vm", "--wake-word",
+                           "--in-wav", wake, "--out-wav", str(state / "reply.wav")],
+                          env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert "Hey Muse detected" in done.stdout, done.stdout + done.stderr
+    assert (state / "muse.log").read_text(encoding="utf-8").split() == ["call", "end-call"]
+    with wave.open(str(state / "reply.wav")) as reply:
+        assert reply.getnframes() == 2 * 24000
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows だけ")
+def test_windows_file_lock(tmp_path):
+    lock = config.owner_lock
+    with lock(tmp_path, shared=False):
+        with pytest.raises(BlockingIOError):
+            with lock(tmp_path, blocking=False):
+                pass
+    with lock(tmp_path, shared=True), lock(tmp_path, shared=True):
+        with pytest.raises(BlockingIOError):
+            with lock(tmp_path, blocking=False):
+                pass
+    with lock(tmp_path, blocking=False):
+        pass
