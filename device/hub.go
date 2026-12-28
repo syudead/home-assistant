@@ -188,7 +188,7 @@ func (h *Hub) Send(ctx context.Context, id string, cmd Command) (Device, error) 
 	}
 	// 温度調整は全項目をまとめて送る機器がある。古い状態で埋めると、リモコンなどで
 	// 変えた設定を戻してしまうので、新しい状態を取得できなければ送らない。
-	if d.Climate != nil && cmd.Button == "" {
+	if d.Climate != nil {
 		if err := s.refresh(ctx, h.Now(), cacheTTL); err != nil {
 			return Device{}, err
 		}

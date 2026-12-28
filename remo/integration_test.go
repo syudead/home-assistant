@@ -14,14 +14,14 @@ import (
 const appliancesJSON = `[
  {"id":"ac1","type":"AC","nickname":"エアコン","signals":[],"tv":null,"light":null,
   "settings":{"temp":"28","temp_unit":"c","mode":"cool","vol":"auto","dir":"swing","dirh":"","button":""},
-  "aircon":{"tempUnit":"c","range":{"fixedButtons":["power-off"],"modes":{
+  "aircon":{"tempUnit":"c","range":{"fixedButtons":["power-off","airdir-swing"],"modes":{
     "auto":{"temp":["1","0","-1"],"vol":["auto"],"dir":[""],"dirh":[""]},
     "blow":{"temp":[""],"vol":["1","auto"],"dir":["auto","swing"],"dirh":[""]},
     "cool":{"temp":["26","26.5","28"],"vol":["1","auto"],"dir":["auto","swing"],"dirh":[""]},
     "warm":{"temp":["20","21","22"],"vol":["1","auto"],"dir":["auto","swing"],"dirh":[""]}}}}},
  {"id":"ac2","type":"AC","nickname":"停止中","signals":[],
   "settings":{"temp":"20","temp_unit":"c","mode":"warm","vol":"auto","dir":"","dirh":"","button":"power-off"},
-  "aircon":{"tempUnit":"c","range":{"modes":{"warm":{"temp":["20","21"],"vol":["auto"],"dir":[""],"dirh":[""]}}}}},
+  "aircon":{"tempUnit":"c","range":{"fixedButtons":["airdir-swing"],"modes":{"warm":{"temp":["20","21"],"vol":["auto"],"dir":[""],"dirh":[""]}}}}},
  {"id":"li1","type":"LIGHT","nickname":"照明","settings":null,"aircon":null,"signals":[{"id":"sig0","name":"追加"}],
   "light":{"buttons":[{"name":"on"},{"name":"off"},{"name":"on-100"},{"name":"mystery"}],"state":{"power":"on"}}},
  {"id":"li2","type":"LIGHT","nickname":"トグル照明","signals":[],"light":{"buttons":[{"name":"onoff"}]}},
@@ -83,6 +83,8 @@ func TestSendsExpectedRequest(t *testing.T) {
 		{"運転開始と設定", "ac2", device.Command{Power: ptr(true), Climate: &device.ClimateChange{Temp: ptr(21.0)}},
 			"/1/appliances/ac2/aircon_settings air_direction=&air_direction_h=&air_volume=auto&button=&operation_mode=warm&temperature=21&temperature_unit=c"},
 		{"停止中の設定変更で電源を入れない", "ac2", climate(device.ClimateChange{Temp: ptr(21.0)}), ""},
+		{"エアコンのボタン", "ac1", device.Command{Button: "aircon:airdir-swing"}, ac + "button=airdir-swing&operation_mode=cool&temperature=28&temperature_unit=c"},
+		{"停止中のボタンで電源を入れない", "ac2", device.Command{Button: "aircon:airdir-swing"}, ""},
 		{"範囲外の温度", "ac1", climate(device.ClimateChange{Temp: ptr(99.0)}), ""},
 		{"センサー", "d1", device.Command{Power: ptr(true)}, ""},
 	} {

@@ -21,14 +21,24 @@ type Appliance struct {
 	Nickname string          `json:"nickname"`
 	Settings *AirconSettings `json:"settings"`
 	Aircon   *Aircon         `json:"aircon"`
-	TV       *ButtonSet      `json:"tv"`
+	TV       *TV             `json:"tv"`
 	Light    *ButtonSet      `json:"light"`
 	Signals  []Signal        `json:"signals"`
 }
 
 type ButtonSet struct {
 	Buttons []Button    `json:"buttons"`
-	State   *LightState `json:"state,omitempty"` // 照明だけが使う
+	State   *LightState `json:"state,omitempty"`
+}
+
+type TV struct {
+	Buttons []Button `json:"buttons"`
+	State   *TVState `json:"state"`
+}
+
+// TVState は最後に送った操作から Nature 側が推定した状態です。
+type TVState struct {
+	Input string `json:"input"` // t=地デジ, bs, cs
 }
 
 // LightState は最後に送った操作から Nature 側が推定した状態です。
@@ -61,7 +71,8 @@ type AirconSettings struct {
 type Aircon struct {
 	TempUnit string `json:"tempUnit"`
 	Range    struct {
-		Modes map[string]AirconMode `json:"modes"`
+		FixedButtons []string              `json:"fixedButtons"` // 値では指定できない操作
+		Modes        map[string]AirconMode `json:"modes"`
 	} `json:"range"`
 }
 

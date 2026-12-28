@@ -20,6 +20,7 @@ const instructions = `自宅の家電を実際に動かすサーバーです。O
 - 操作は、利用者が頼んだときだけ行ってください。接続の確認や調査では list_devices だけを使ってください。
 - 先に list_devices で機器の ID と、できること・選べる値を確かめてください。どの機器か、何をするかがはっきりしなければ、利用者に聞いてください。
 - 失敗やタイムアウトのとき、自動で再送しないでください。押すたびに切り替わるボタンが二重に押される恐れがあります。
+- 同じテレビが赤外線と LAN の両方で一覧に出ることがあります。操作の結果を確かめられる、certainty が confirmed のほうを使ってください。
 - 赤外線の機器は一方通行です。成功は送信できたという意味なので、「動きました」ではなく「送信しました」と伝えてください。`
 
 // Handler は MCP の Streamable HTTP の口を返します。
@@ -32,7 +33,7 @@ func Handler(hub *device.Hub) http.Handler {
 		Name:  "list_devices",
 		Title: "機器の一覧と状態",
 		Description: "家の機器と、今の状態、できること(power, climate, brightness, volume, channels, opensURL, app, hasLibrary, hasSchedule, buttons)、選べる値、室温などの測定値を返します。家電は動きません。" +
-			"certainty が estimated なら最後に送った操作からの推定、unknown なら状態は不明です。errors があるとき、その機器の内容は前回取得したものです。",
+			"certainty が estimated なら最後に送った操作からの推定、unknown なら状態は不明です。input と lastButton は、最後に送った操作からの推定です。errors があるとき、その機器の内容は前回取得したものです。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, t.list)
 	mcp.AddTool(s, &mcp.Tool{

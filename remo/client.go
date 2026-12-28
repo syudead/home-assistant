@@ -83,8 +83,11 @@ func (c *Client) PressLight(ctx context.Context, applianceID, button string) (Li
 	return out, err
 }
 
-func (c *Client) PressTV(ctx context.Context, applianceID, button string) error {
-	return c.do(ctx, http.MethodPost, appliancePath(applianceID, "tv"), url.Values{"button": {button}}, nil)
+// PressTV は送信後に Nature 側が推定したテレビの状態を返します。
+func (c *Client) PressTV(ctx context.Context, applianceID, button string) (TVState, error) {
+	var out TVState
+	err := c.do(ctx, http.MethodPost, appliancePath(applianceID, "tv"), url.Values{"button": {button}}, &out)
+	return out, err
 }
 
 // SendSignal は学習済みの赤外線信号を送信します。

@@ -14,6 +14,7 @@ const PowerOff = "power-off"
 type AirconChange struct {
 	Mode, Temp, Vol, Dir, DirH string
 	PowerOff                   bool
+	Button                     string // Range.FixedButtons のどれか
 }
 
 func airconForm(a Appliance, ch AirconChange) (url.Values, error) {
@@ -40,7 +41,7 @@ func airconForm(a Appliance, ch AirconChange) (url.Values, error) {
 	if unit == "" {
 		unit = a.Aircon.TempUnit
 	}
-	form := url.Values{"operation_mode": {mode}, "temperature_unit": {unit}, "button": {""}}
+	form := url.Values{"operation_mode": {mode}, "temperature_unit": {unit}, "button": {ch.Button}}
 	if ch.PowerOff {
 		form.Set("button", PowerOff)
 	}

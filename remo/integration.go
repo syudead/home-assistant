@@ -54,7 +54,9 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 	case kind == "light":
 		err = in.pressLight(ctx, &a, button)
 	case kind == "tv":
-		err = in.client.PressTV(ctx, a.ID, button)
+		err = in.pressTV(ctx, &a, button)
+	case kind == "aircon":
+		err = in.pressAircon(ctx, &a, d, button)
 	case kind == "signal":
 		err = in.client.SendSignal(ctx, button)
 	case d.Climate != nil:
@@ -79,6 +81,30 @@ func (in *Integration) pressLight(ctx context.Context, a *Appliance, button stri
 	light := *a.Light
 	light.State = &state
 	a.Light = &light
+	return nil
+}
+
+func (in *Integration) pressTV(ctx context.Context, a *Appliance, button string) error {
+	state, err := in.client.PressTV(ctx, a.ID, button)
+	if err != nil {
+		return err
+	}
+	tv := *a.TV
+	tv.State = &state
+	a.TV = &tv
+	return nil
+}
+
+func (in *Integration) pressAircon(ctx context.Context, a *Appliance, d device.Device, button string) error {
+	// この API はボタンだけを送れず、今の設定も送るので、電源が入る。
+	if !d.Power.On {
+		return &device.InvalidError{Reason: d.Name + " は停止中です。先に運転を開始してください"}
+	}
+	settings, err := in.client.SetAircon(ctx, *a, AirconChange{Button: button})
+	if err != nil {
+		return err
+	}
+	a.Settings = &settings
 	return nil
 }
 
@@ -117,6 +143,11 @@ func fromAppliance(a Appliance) device.Device {
 		d.Certainty = device.Estimated
 		d.Power = &device.Power{On: a.Settings.Button != PowerOff}
 		d.Climate = fromAircon(*a.Settings, *a.Aircon)
+		for _, b := range a.Aircon.Range.FixedButtons {
+			if b != PowerOff {
+				d.Buttons = append(d.Buttons, device.Button{ID: "aircon:" + b, Name: cmp.Or(airconButtons[b], b)})
+			}
+		}
 	}
 	if a.Light != nil {
 		buttons := a.Light.Buttons
@@ -129,9 +160,15 @@ func fromAppliance(a Appliance) device.Device {
 			}
 			buttons = slices.DeleteFunc(slices.Clone(buttons), func(b Button) bool { return b == on || b == off })
 		}
+		if s := a.Light.State; s != nil {
+			d.LastButton = s.LastButton
+		}
 		d.Buttons = append(d.Buttons, fromButtons("light", buttons, lightButtons, "")...)
 	}
 	if a.TV != nil {
+		if s := a.TV.State; s != nil && s.Input != "" {
+			d.Input = &device.Option{ID: s.Input, Name: cmp.Or(tvInputs[s.Input], s.Input)}
+		}
 		d.Buttons = append(d.Buttons, fromButtons("tv", a.TV.Buttons, tvButtons, "その他")...)
 	}
 	for _, s := range a.Signals {

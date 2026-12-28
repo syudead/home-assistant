@@ -56,6 +56,14 @@ var lightButtons = []buttonInfo{
 	{api: "colortemp-down", name: "暖かく"},
 }
 
+// airconButtons は、エアコンで値を指定できない操作の表示名です。
+var airconButtons = map[string]string{
+	"airdir-swing": "風向スイング",
+	"airdir-tilt":  "風向を変える",
+}
+
+var tvInputs = map[string]string{"t": "地デジ", "bs": "BS", "cs": "CS"}
+
 const (
 	groupChannel  = "チャンネル番号"
 	groupMenu     = "メニュー操作"

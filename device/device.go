@@ -40,13 +40,16 @@ type Device struct {
 	Name      string    `json:"name"`
 	Certainty Certainty `json:"certainty"`
 
-	Power        *Power        `json:"power,omitempty"`
-	Climate      *Climate      `json:"climate,omitempty"`
-	Brightness   *Brightness   `json:"brightness,omitempty"`
-	Volume       *Volume       `json:"volume,omitempty"`
-	Channels     []Option      `json:"channels,omitempty"`    // 選べる放送のチャンネル
-	OpensURL     bool          `json:"opensURL,omitempty"`    // 動画などの URL を開いて再生できる
-	App          *Option       `json:"app,omitempty"`         // 今映しているアプリ。ID はパッケージ名など
+	Power      *Power      `json:"power,omitempty"`
+	Climate    *Climate    `json:"climate,omitempty"`
+	Brightness *Brightness `json:"brightness,omitempty"`
+	Volume     *Volume     `json:"volume,omitempty"`
+	Channels   []Option    `json:"channels,omitempty"` // 選べる放送のチャンネル
+	OpensURL   bool        `json:"opensURL,omitempty"` // 動画などの URL を開いて再生できる
+	App        *Option     `json:"app,omitempty"`      // 今映しているアプリ。ID はパッケージ名など
+	// Input と LastButton は、連携先が最後に送った操作として覚えているものです。実際の状態とは限りません。
+	Input        *Option       `json:"input,omitempty"` // 地デジや BS などの入力
+	LastButton   string        `json:"lastButton,omitempty"`
 	HasLibrary   bool          `json:"hasLibrary,omitempty"`  // 録画などの一覧を Hub.Browse で見られる
 	HasSchedule  bool          `json:"hasSchedule,omitempty"` // 録画予約の一覧を Hub.Reservations で見られる
 	Buttons      []Button      `json:"buttons,omitempty"`
