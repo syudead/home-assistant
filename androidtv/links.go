@@ -15,6 +15,7 @@ var appOf = map[string]string{
 // 画面に出す名前。ないものはパッケージ名のまま出す。
 var appNames = map[string]string{
 	"com.google.android.youtube.tv":        "YouTube",
+	"jp.co.sharp.av.android.aquostvapp":    "テレビ",
 	"com.netflix.ninja":                    "Netflix",
 	"com.amazon.amazonvideo.livingroom":    "Prime Video",
 	"com.google.android.tvlauncher":        "ホーム",

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 // allRecordings は「すべて」のフォルダです。中は番組ごとのフォルダで、その中に録画があります。
 const allRecordings = "AV_ALL"
 
+// 1回に頼む件数。DMR-2CW200 は、いくつ頼んでも12件までしか返さない。
 const pageSize = 50
 
 // 検索で中まで見る、番組ごとのフォルダの数の上限。1つにつき1回以上の要求が要る。
@@ -64,18 +66,82 @@ func (in *Integration) Browse(ctx context.Context, _ device.Device, q device.Que
 // fold は、全角と半角、大文字と小文字の違いを無視して比べられるようにします。
 func fold(s string) string { return strings.ToLower(norm.NFKC.String(s)) }
 
+// listing は、覚えておいた一覧です。DIGA は1件に0.2秒ほどかかるので、長い一覧は毎回読めない。
+type listing struct {
+	entries  []device.Entry
+	updateID string
+	at       time.Time
+}
+
+// loading は、読んでいる途中の一覧です。done が閉じたら、entries か err が入っています。
+type loading struct {
+	done    chan struct{}
+	entries []device.Entry
+	err     error
+}
+
+const (
+	listingTTL = time.Hour
+	loadWait   = 3 * time.Minute
+)
+
+// browseAll はフォルダの中をすべて返します。ctx が終わっても読み込みは続け、次に頼まれたときに使います。
 func (in *Integration) browseAll(ctx context.Context, folder string) ([]device.Entry, error) {
-	var out []device.Entry
-	for {
-		p, err := in.browse(ctx, folder, len(out), pageSize)
+	in.mu.Lock()
+	l := in.loads[folder]
+	saved, ok := in.listings[folder]
+	in.mu.Unlock()
+	if l == nil && ok && time.Since(saved.at) < listingTTL {
+		_, total, updateID, err := in.browsePage(ctx, folder, 0, 1)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, p.Entries...)
-		if len(p.Entries) == 0 || len(out) >= p.Total {
-			return out, nil
+		if total == len(saved.entries) && updateID == saved.updateID {
+			return saved.entries, nil
 		}
 	}
+
+	in.mu.Lock()
+	if l = in.loads[folder]; l == nil {
+		l = &loading{done: make(chan struct{})}
+		in.loads[folder] = l
+		go in.load(context.WithoutCancel(ctx), folder, l)
+	}
+	in.mu.Unlock()
+	select {
+	case <-l.done:
+		return l.entries, l.err
+	case <-ctx.Done():
+		return nil, errors.New("DIGA の一覧を読み込んでいます。1分ほどしてから、もう一度試してください")
+	}
+}
+
+func (in *Integration) load(ctx context.Context, folder string, l *loading) {
+	ctx, cancel := context.WithTimeout(ctx, loadWait)
+	defer cancel()
+	entries, updateID, pages := []device.Entry{}, "", 0
+	for {
+		part, total, id, err := in.browsePage(ctx, folder, len(entries), pageSize)
+		if err != nil {
+			l.err = err
+			break
+		}
+		entries, updateID, pages = append(entries, part...), id, pages+1
+		if len(part) == 0 || len(entries) >= total {
+			break
+		}
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if l.err == nil {
+		l.entries = entries
+		// すぐに読めるものは、続きの位置が古くならないよう、覚えずに毎回読む。
+		if pages > 1 {
+			in.listings[folder] = listing{entries, updateID, time.Now()}
+		}
+	}
+	delete(in.loads, folder)
+	close(l.done)
 }
 
 type didl struct {
@@ -94,31 +160,47 @@ type didl struct {
 	} `xml:",any"`
 }
 
+// browse は、DIGA が少しずつしか返さなくても、limit 件までそろえます。
 func (in *Integration) browse(ctx context.Context, folder string, offset, limit int) (device.Page, error) {
-	var res struct {
-		Result string
-		Total  int `xml:"TotalMatches"`
+	page := device.Page{Entries: []device.Entry{}}
+	for {
+		n := len(page.Entries)
+		part, total, _, err := in.browsePage(ctx, folder, offset+n, limit-n)
+		if err != nil {
+			return device.Page{}, err
+		}
+		page.Entries, page.Total = append(page.Entries, part...), total
+		if len(part) == 0 || len(page.Entries) >= limit || offset+len(page.Entries) >= total {
+			return page, nil
+		}
 	}
-	err := in.soap(ctx, contentDirectory, "Browse", []arg{
-		{"ObjectID", folder}, {"BrowseFlag", "BrowseDirectChildren"}, {"Filter", "*"},
+}
+
+func (in *Integration) browsePage(ctx context.Context, folder string, offset, limit int) (entries []device.Entry, total int, updateID string, err error) {
+	var res struct {
+		Result   string
+		Total    int `xml:"TotalMatches"`
+		UpdateID string
+	}
+	err = in.soap(ctx, contentDirectory, "Browse", []arg{
+		{"ObjectID", folder}, {"BrowseFlag", "BrowseDirectChildren"}, {"Filter", "dc:title,dc:date,upnp:channelName,upnp:genre,res@duration,res@pxn:ResumePoint"},
 		{"StartingIndex", strconv.Itoa(offset)}, {"RequestedCount", strconv.Itoa(limit)}, {"SortCriteria", ""},
 	}, &res)
 	if err != nil {
-		return device.Page{}, err
+		return nil, 0, "", err
 	}
 	var list didl
 	if err := xml.Unmarshal([]byte(res.Result), &list); err != nil {
-		return device.Page{}, fmt.Errorf("DIGA の一覧を解釈できません: %w", err)
+		return nil, 0, "", fmt.Errorf("DIGA の一覧を解釈できません: %w", err)
 	}
-	page := device.Page{Entries: []device.Entry{}, Total: res.Total}
 	for _, n := range list.Nodes {
 		e := device.Entry{ID: n.ID, Title: n.Title, Folder: n.XMLName.Local == "container", Channel: n.Channel, Start: n.Date, Genres: n.Genres}
 		if len(n.Res) > 0 {
 			e.Seconds, e.ResumeSeconds = seconds(n.Res[0].Duration), seconds(n.Res[0].Resume)
 		}
-		page.Entries = append(page.Entries, e)
+		entries = append(entries, e)
 	}
-	return page, nil
+	return entries, res.Total, res.UpdateID, nil
 }
 
 // seconds は「1:02:03」や「1:02:03.000」を秒に直します。分からなければ 0 です。

@@ -92,7 +92,7 @@ func newFake(t *testing.T, folders map[string][]string) (hub *device.Hub, reques
 		fmt.Sscan(param(string(b), "StartingIndex"), &from)
 		fmt.Sscan(param(string(b), "RequestedCount"), &count)
 		var result bytes.Buffer
-		part := nodes[min(from, len(nodes)):min(from+count, len(nodes))]
+		part := nodes[min(from, len(nodes)):min(from+min(count, 12), len(nodes))]
 		xml.EscapeText(&result, []byte(didlHead+strings.Join(part, "")+"</DIDL-Lite>"))
 		fmt.Fprintf(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:2"><Result>%s</Result><NumberReturned>%d</NumberReturned><TotalMatches>%d</TotalMatches><UpdateID>1</UpdateID></u:BrowseResponse></s:Body></s:Envelope>`, result.String(), len(part), len(nodes))
 	}))
@@ -118,6 +118,7 @@ func TestBrowse(t *testing.T) {
 	hub, requests := newFake(t, map[string][]string{
 		"AV_ALL": groups,
 		"g1":     {item("i1", "第1回", "2022-01-15T23:45:01"), item("i2", "第2回", "2022-01-22T23:45:01")},
+		"g2":     {},
 		"g3":     {item("i3", "再放送", "2022-01-20T00:00:00")},
 	})
 	browse := func(q device.Query) (device.Page, error) { return hub.Browse(t.Context(), "diga:recorder", q) }
@@ -143,6 +144,16 @@ func TestBrowse(t *testing.T) {
 	p, err = browse(device.Query{Text: "ＮＨＫスペシャル", Limit: 2})
 	if err != nil || p.Total != 3 || len(p.Entries) != 2 || p.Entries[0].ID != "i2" || p.Entries[1].ID != "i3" {
 		t.Errorf("検索 = %+v, err = %v", p, err)
+	}
+
+	// 12件ずつしか返らなくても、頼んだ件数をそろえる。
+	if p, err = browse(device.Query{Limit: 30}); err != nil || len(p.Entries) != 30 || p.Entries[29].ID != "x27" {
+		t.Errorf("30件 = %+v, err = %v", p, err)
+	}
+	// 2回目からは、変わっていないことだけを確かめて、覚えた一覧から探す。
+	*requests = nil
+	if p, err = browse(device.Query{Text: "ニュース"}); err != nil || p.Total != 0 || len(*requests) != 1+1 {
+		t.Errorf("2回目の検索 = %+v, err = %v, 要求 = %q", p, err, *requests)
 	}
 
 	if _, err := browse(device.Query{Folder: "none"}); err == nil || !strings.Contains(err.Error(), "701") {

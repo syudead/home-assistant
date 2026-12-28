@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/syudead/home-assistant/device"
@@ -25,6 +26,10 @@ type Integration struct {
 	http *http.Client
 	// 予約のチャンネルの ID と名前。変わらないので、一度調べたら覚えておく。
 	channels map[string]string
+
+	mu       sync.Mutex // 以下の、録画の一覧を守る
+	listings map[string]listing
+	loads    map[string]*loading
 }
 
 var _ device.Integration = (*Integration)(nil)
@@ -34,6 +39,8 @@ func NewIntegration(name, host string) *Integration {
 		name:     name,
 		host:     host,
 		channels: map[string]string{},
+		listings: map[string]listing{},
+		loads:    map[string]*loading{},
 		// DIGA は応答のたびに接続を切る。LAN の機器なので、プロキシは通さない。
 		http: &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}},
 	}
