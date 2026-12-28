@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ const remotePort = "6466"
 
 // 電源を操作したあと、テレビから新しい状態が届くのを待つ時間。
 const powerWait = 5 * time.Second
+
+// 音量を操作したあと、新しい音量が届くのを待つ時間。上限などで変わらないこともある。
+const volumeWait = 700 * time.Millisecond
 
 // Integration は1台のテレビを共通 I/F につなぎます。
 type Integration struct {
@@ -50,8 +54,7 @@ func (in *Integration) Devices(ctx context.Context) ([]device.Device, error) {
 		log.Printf("%s につながりません: %v", in.name, err)
 		return []device.Device{in.device(false, device.Unknown)}, nil
 	}
-	on, _ := s.state()
-	return []device.Device{in.device(on, device.Confirmed)}, nil
+	return []device.Device{in.current(s)}, nil
 }
 
 func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Command) (device.Device, error) {
@@ -71,20 +74,25 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 	} else {
 		var key int
 		if key, err = strconv.Atoi(value); err == nil {
+			before := s.currentVolume()
 			err = s.press(key)
+			if err == nil && before != (volume{}) && slices.Contains(volumeKeys, key) {
+				ctx, cancel := context.WithTimeout(ctx, volumeWait)
+				defer cancel()
+				s.wait(ctx, func() bool { return s.volume != before })
+			}
 		}
 	}
 	if err != nil {
 		return d, err
 	}
-	on, _ := s.state()
-	return in.device(on, device.Confirmed), nil
+	return in.current(s), nil
 }
 
 // setPower は、今と違うときだけ電源キーを押します。電源キーは押すたびに切り替わるためです。
 func (in *Integration) setPower(ctx context.Context, s *session, want bool) (device.Device, error) {
 	if on, _ := s.state(); on == want {
-		return in.device(want, device.Confirmed), nil
+		return in.current(s), nil
 	}
 	if err := s.press(keyPower); err != nil {
 		return device.Device{}, err
@@ -94,7 +102,7 @@ func (in *Integration) setPower(ctx context.Context, s *session, want bool) (dev
 	if err := s.wait(ctx, func() bool { return s.on == want }); err != nil {
 		return in.device(want, device.Estimated), nil
 	}
-	return in.device(want, device.Confirmed), nil
+	return in.current(s), nil
 }
 
 func (in *Integration) session(ctx context.Context) (*session, error) {
@@ -110,6 +118,30 @@ func (in *Integration) session(ctx context.Context) (*session, error) {
 	}
 	in.s = s
 	return s, nil
+}
+
+// Close は、送ったキーをテレビが処理するのを待ってから接続を閉じます。
+func (in *Integration) Close() error {
+	if in.s == nil {
+		return nil
+	}
+	s := in.s
+	in.s = nil
+	return s.close()
+}
+
+// current は、テレビが知らせてきた今の状態です。
+func (in *Integration) current(s *session) device.Device {
+	on, _ := s.state()
+	d := in.device(on, device.Confirmed)
+	if v := s.currentVolume(); on && v != (volume{}) {
+		level, name := float64(v.level), "音量"
+		if v.muted {
+			name = "音量(消音中)"
+		}
+		d.Measurements = []device.Measurement{{Name: name, Value: &level, At: v.at}}
+	}
+	return d
 }
 
 func (in *Integration) device(on bool, c device.Certainty) device.Device {

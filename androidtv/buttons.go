@@ -10,6 +10,8 @@ import (
 // https://developer.android.com/reference/android/view/KeyEvent
 const keyPower = 26
 
+var volumeKeys = []int{24, 25, 164} // 上げる、下げる、消音
+
 var apps = map[string]string{
 	"youtube":     "https://www.youtube.com",
 	"netflix":     "https://www.netflix.com/title",

@@ -14,8 +14,9 @@ import (
 // テレビは5秒ごとに ping を送ってくる。これだけ何も届かなければ切れたとみなす。
 const idleTimeout = 16 * time.Second
 
-// 使う機能の組み合わせ: ping、キー、電源、アプリを開く
-const features = 1<<0 | 1<<1 | 1<<5 | 1<<9
+// 音量の機能を宣言しないと、テレビは音量を知らせてこない。
+// 使う機能の組み合わせ: ping、キー、電源、音量、アプリを開く
+const features = 1<<0 | 1<<1 | 1<<5 | 1<<6 | 1<<9
 
 var errUnpaired = errors.New("テレビに登録されていません。もう一度ペアリングしてください")
 
@@ -23,12 +24,21 @@ var errUnpaired = errors.New("テレビに登録されていません。もう�
 type session struct {
 	conn    *tls.Conn
 	writeMu sync.Mutex
+	wroteAt time.Time // 最後に送った時刻。writeMu で守る
 
 	mu      sync.Mutex
 	on      bool
-	known   bool          // on をテレビから受け取った
+	known   bool // on をテレビから受け取った
+	volume  volume
 	err     error         // 切れた理由
 	changed chan struct{} // 上の項目が変わるたびに閉じて差し替える
+}
+
+// volume はテレビが知らせてきた音量です。at がゼロ値なら、まだ受け取っていません。
+type volume struct {
+	level int
+	muted bool
+	at    time.Time
 }
 
 // connect は、テレビが操作を受け付ける状態になるまで待ちます。
@@ -95,6 +105,13 @@ func (s *session) handle(msg message) error {
 		}
 		s.update(func() { s.on, s.known = start.ints[1] != 0, true })
 	}
+	if b, ok := msg.bytes[50]; ok { // remote_set_volume_level
+		v, err := parse(b)
+		if err != nil {
+			return err
+		}
+		s.update(func() { s.volume = volume{int(v.ints[7]), v.ints[8] != 0, time.Now()} })
+	}
 	return nil
 }
 
@@ -132,6 +149,12 @@ func (s *session) state() (on, alive bool) {
 	return s.on, s.err == nil
 }
 
+func (s *session) currentVolume() volume {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.volume
+}
+
 func (s *session) press(key int) error {
 	const short = 3
 	return s.write(field(10, append(field(1, key), field(2, short)...)))
@@ -139,9 +162,22 @@ func (s *session) press(key int) error {
 
 func (s *session) open(link string) error { return s.write(field(90, field(1, link))) }
 
+// 送った直後に接続を閉じると、テレビがそのキーを処理せずに捨てるおそれがある。
+const settle = time.Second
+
+func (s *session) close() error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if _, alive := s.state(); alive {
+		time.Sleep(time.Until(s.wroteAt.Add(settle)))
+	}
+	return s.conn.Close()
+}
+
 func (s *session) write(msg []byte) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	s.wroteAt = time.Now()
 	s.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return writeFrame(s.conn, msg)
 }

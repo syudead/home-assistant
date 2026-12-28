@@ -50,6 +50,7 @@ func main() {
 	hub, err := integrations.FromEnv()
 	if err == nil {
 		err = run(ctx, hub, args, os.Stdout)
+		hub.Close()
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "エラー:", err)

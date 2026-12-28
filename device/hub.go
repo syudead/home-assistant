@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"slices"
 	"strings"
@@ -32,6 +33,20 @@ func NewHub() *Hub { return &Hub{Now: time.Now} }
 // name はエラーを知らせるときの名前です。Hub を使い始める前に呼びます。
 func (h *Hub) Add(key, name string, in Integration) {
 	h.sources = append(h.sources, &source{key: key, name: name, in: in})
+}
+
+// Close は、io.Closer を実装した連携部の接続を閉じます。すぐに終わるプログラムが、
+// 送った操作を相手が処理するまで待つために、最後に呼びます。
+func (h *Hub) Close() {
+	for _, s := range h.sources {
+		if c, ok := s.in.(io.Closer); ok {
+			s.op.Lock()
+			if err := c.Close(); err != nil {
+				log.Printf("%s の接続を閉じられません: %v", s.name, err)
+			}
+			s.op.Unlock()
+		}
+	}
 }
 
 type source struct {

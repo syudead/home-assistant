@@ -30,7 +30,7 @@ type fakeTV struct {
 	mu     sync.Mutex
 	paired [][]byte // 登録した証明書
 	on     bool
-	stuck  bool // 電源キーを受け取っても状態を変えない
+	volume int
 	got    []string
 	conns  []net.Conn
 	dials  int
@@ -46,7 +46,7 @@ func newFakeTV(t *testing.T) *fakeTV {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fakeTV{t: t, cert: cert, pongs: make(chan uint64, 10)}
+	return &fakeTV{t: t, cert: cert, volume: 26, pongs: make(chan uint64, 10)}
 }
 
 func (tv *fakeTV) listen(serve func(*tls.Conn)) string {
@@ -124,6 +124,9 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 		return
 	}
 	start := func(on bool) { writeFrame(c, field(40, field(1, map[bool]int{true: 1}[on]))) }
+	sendVolume := func(v int) {
+		writeFrame(c, field(50, append(field(6, 100), field(7, v)...)))
+	}
 	r := bufio.NewReader(c)
 	writeFrame(c, field(1, field(1, 0x26f)))
 	for {
@@ -136,6 +139,7 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 			writeFrame(c, field(2, []byte{}))
 		case m.bytes[2] != nil:
 			start(on)
+			sendVolume(tv.volume)
 			writeFrame(c, field(8, field(1, 42)))
 		case m.bytes[9] != nil:
 			pong, _ := parse(m.bytes[9])
@@ -144,9 +148,13 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 			k, _ := parse(m.bytes[10])
 			tv.record(fmt.Sprintf("key %d/%d", k.ints[1], k.ints[2]))
 			tv.mu.Lock()
-			if k.ints[1] == keyPower && !tv.stuck {
+			switch k.ints[1] {
+			case keyPower:
 				tv.on = !tv.on
 				start(tv.on)
+			case 24:
+				tv.volume++
+				sendVolume(tv.volume)
 			}
 			tv.mu.Unlock()
 		case m.bytes[90] != nil:
@@ -243,7 +251,9 @@ func TestPowerAndButtons(t *testing.T) {
 		t.Errorf("オンのあと = %+v", d)
 	}
 	send(device.Command{Power: &on})
-	send(device.Command{Button: "key:24"})
+	if m := send(device.Command{Button: "key:24"}).Measurements; len(m) != 1 || *m[0].Value != 27 {
+		t.Errorf("音量を上げたあと = %+v", m)
+	}
 	send(device.Command{Button: "app:youtube"})
 	tv.wantGot("key 26/3", "key 24/3", "open https://www.youtube.com")
 	if tv.dials != 1 {
@@ -330,4 +340,18 @@ func (tv *fakeTV) code(client any, nonce []byte) string {
 	}
 	h.Write(nonce)
 	return fmt.Sprintf("%X%X", h.Sum(nil)[:1], nonce)
+}
+
+// 送った直後に閉じるとテレビがキーを捨てるので、閉じる前に待つ。
+func TestCloseWaitsForKey(t *testing.T) {
+	tv, hub := setup(t)
+	if _, err := hub.Send(t.Context(), "androidtv:tv", device.Command{Button: "key:24"}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	hub.Close()
+	if d := time.Since(start); d < settle/2 {
+		t.Errorf("%v で閉じた", d)
+	}
+	tv.wantGot("key 24/3")
 }
