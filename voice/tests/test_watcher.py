@@ -89,7 +89,7 @@ def unit(tmp_path):
     if not shutil.which("qemu-system-xtensa") or not os.environ.get("FIRMWARE"):
         pytest.skip("QEMU か FIRMWARE がない")
     chip = tmp_path / "flash.bin"
-    chip.write_bytes(random.Random(1).randbytes(32 << 20))
+    chip.write_bytes(random.Random(1).randbytes(16 << 20))  # QEMU は 16 MB まで。書き込む範囲はその中に収まる
     log = open(tmp_path / "qemu.log", "wb")
     machine = subprocess.Popen(
         ["qemu-system-xtensa", "-nographic", "-machine", "esp32s3", "-m", "8M",
