@@ -117,6 +117,8 @@ button[aria-pressed="true"], .primary { background: var(--accent); color: var(--
 .dimmer { grid-template-columns: 5.5em 1fr 3em; }
 .dimmer input { width: 100%; min-height: 44px; margin: 0; accent-color: var(--accent); }
 .dimmer output { text-align: right; font-variant-numeric: tabular-nums; }
+.open-url { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.open-url input { width: 100%; }
 .big button { min-height: 60px; font-size: 1.0625rem; }
 
 .rockers { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

@@ -151,6 +151,9 @@ function buildCard(d) {
   if (d.climate) buildClimate(card, d);
   else if (d.power) buildPower(card, d);
   if (d.brightness) buildBrightness(card, d);
+  if (d.volume) buildVolume(card, d);
+  if (d.channels) buildChannels(card, d);
+  if (d.opensURL) buildOpenURL(card, d);
   if (d.buttons) buildButtons(card, d);
   if (card.children.length === 1) card.append(el("p", { class: "note" }, "この機器の操作にはまだ対応していません。"));
   return card;
@@ -161,7 +164,8 @@ const isKnown = (d) => d.certainty !== "unknown";
 function statusText(d) {
   if (!d.power || !isKnown(d)) return "";
   const text = d.climate ? (d.power.on ? "運転中" : "停止中") : (d.power.on ? "オン" : "オフ");
-  return d.certainty === "estimated" ? `${text}(推定)` : text;
+  if (d.certainty === "estimated") return `${text}(推定)`;
+  return d.app ? `${text}・${d.app.name}` : text;
 }
 
 // 押している間は無効にして、二重送信を防ぐ。
@@ -236,6 +240,73 @@ async function sendBrightness(id) {
   rendered.delete(id); // 失敗したら、動かしたつまみを元に戻す
   if (result) update(result);
   else if (byId(id)) renderCard(byId(id));
+}
+
+// ---- 音量・チャンネル・URL ----
+
+// 送っている間は無効にする。終わったら、機器が返した状態に合わせる。
+async function sendFrom(d, input, command, done) {
+  input.disabled = true;
+  let result;
+  try {
+    result = await send(d.id, command);
+    toast(`${d.name}: ${done}`);
+  } catch (err) {
+    toast(`${d.name}: ${err.message}`, true);
+  }
+  input.disabled = false;
+  rendered.delete(d.id); // 失敗したら、動かしたつまみや選択を元に戻す
+  if (result) update(result);
+  else if (byId(d.id)) renderCard(byId(d.id));
+  return Boolean(result);
+}
+
+function buildVolume(card, d) {
+  const { level, max, muted } = d.volume;
+  const output = el("output", {}, muted ? "消音中" : String(level));
+  card.append(el("label", { class: "field dimmer" }, el("span", {}, "音量"),
+    el("input", {
+      type: "range", min: "0", max: String(max), value: String(level), "data-key": "volume",
+      oninput: (e) => { output.textContent = e.target.value; },
+      onchange: (e) => {
+        const volume = Number(e.target.value);
+        sendFrom(d, e.target, { volume }, `音量を ${volume} にしました`);
+      },
+    }), output));
+}
+
+function buildChannels(card, d) {
+  card.append(el("label", { class: "field" }, el("span", {}, "放送"),
+    el("select", {
+      "data-key": "channel",
+      onchange: (e) => {
+        const name = e.target.selectedOptions[0].textContent;
+        sendFrom(d, e.target, { channel: e.target.value }, `「${name}」を送信しました`);
+      },
+    }, el("option", { value: "", disabled: true, selected: true }, "選ぶ"),
+      ...d.channels.map((c) => el("option", { value: c.id }, c.name)))));
+}
+
+const urls = new Map(); // 入力の途中で描き直しても消えないように覚えておく
+
+function buildOpenURL(card, d) {
+  const input = el("input", {
+    type: "url", name: "url", required: true, placeholder: "https://…", autocomplete: "off",
+    value: urls.get(d.id) ?? "", "data-key": "url", "aria-label": "動画の URL",
+    oninput: (e) => urls.set(d.id, e.target.value),
+  });
+  card.append(el("form", {
+    class: "open-url",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      urls.set(d.id, input.value);
+      if (await sendFrom(d, input, { url: input.value }, "URL を送信しました")) {
+        urls.delete(d.id);
+        rendered.delete(d.id);
+        renderCard(byId(d.id));
+      }
+    },
+  }, input, el("button", { "data-key": "open-url" }, "開く")));
 }
 
 // ---- 温度調整 ----
