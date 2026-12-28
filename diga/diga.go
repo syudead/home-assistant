@@ -21,7 +21,7 @@ const timeout = 5 * time.Second
 // Integration は1台の DIGA を共通 I/F につなぎます。
 type Integration struct {
 	name string
-	url  string
+	host string
 	http *http.Client
 }
 
@@ -30,7 +30,7 @@ var _ device.Integration = (*Integration)(nil)
 func NewIntegration(name, host string) *Integration {
 	return &Integration{
 		name: name,
-		url:  "http://" + host + "/WAN/dvdr/dvdr_ctrl.cgi",
+		host: host,
 		// DIGA は応答のたびに接続を切る。LAN の機器なので、プロキシは通さない。
 		http: &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}},
 	}
@@ -60,13 +60,13 @@ func (in *Integration) Check(ctx context.Context) error {
 }
 
 func (in *Integration) device() device.Device {
-	return device.Device{ID: "recorder", Name: in.name, Certainty: device.Unknown, Buttons: buttons}
+	return device.Device{ID: "recorder", Name: in.name, Certainty: device.Unknown, HasLibrary: true, HasSchedule: true, Buttons: buttons}
 }
 
 // call は要求を1回だけ送ります。
 func (in *Integration) call(ctx context.Context, command string) error {
 	form := url.Values{command + ".x": {"100"}, command + ".y": {"100"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, in.url, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+in.host+"/WAN/dvdr/dvdr_ctrl.cgi", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}

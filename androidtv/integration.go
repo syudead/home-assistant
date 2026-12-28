@@ -3,12 +3,14 @@
 package androidtv
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +25,15 @@ const powerWait = 5 * time.Second
 
 // 音量を操作したあと、新しい音量が届くのを待つ時間。普段は0.05秒ほどだが、2秒を超えたことがある。
 const volumeWait = 3 * time.Second
+
+// URL を送ったあと、アプリが前面に出るのを待つ時間。
+const appWait = 10 * time.Second
+
+// テストで縮めるため、定数にはしない。どちらも実機での調整はまだ。
+var (
+	bootWait = 5 * time.Second // 電源を入れてから、アプリや放送を切り替えられるまで
+	bandWait = 2 * time.Second // 地デジや BS に切り替わるまで
+)
 
 // Integration は1台のテレビを共通 I/F につなぎます。
 type Integration struct {
@@ -74,9 +85,16 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 		return in.setPower(ctx, s, *cmd.Power)
 	}
 	kind, value, _ := strings.Cut(cmd.Button, ":")
-	if kind == "app" {
-		err = s.open(apps[value])
-	} else {
+	switch {
+	case cmd.Volume != nil:
+		err = in.setVolume(ctx, s, *cmd.Volume)
+	case cmd.Channel != "":
+		err = in.tune(ctx, s, cmd.Channel)
+	case cmd.URL != "":
+		err = in.openURL(ctx, s, cmd.URL)
+	case kind == "app":
+		err = in.openURL(ctx, s, apps[value])
+	default:
 		var key int
 		if key, err = strconv.Atoi(value); err == nil {
 			if key == keyVolumeUp || key == keyVolumeDown {
@@ -90,6 +108,77 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 		return d, err
 	}
 	return in.current(s), nil
+}
+
+// setVolume は、1段ずつ変えて want に合わせます。値を直接指定する方法はありません。
+func (in *Integration) setVolume(ctx context.Context, s *session, want int) error {
+	for {
+		v := s.currentVolume()
+		if v == (volume{}) {
+			return errors.New("テレビが今の音量を知らせてきません")
+		}
+		if v.level == want {
+			return nil
+		}
+		key := keyVolumeUp
+		if v.level > want {
+			key = keyVolumeDown
+		}
+		if err := in.changeVolume(ctx, s, key); err != nil {
+			return fmt.Errorf("音量 %d で止まりました: %w", s.currentVolume().level, err)
+		}
+	}
+}
+
+// turnOn は、電源が切れていれば入れて、操作を受け付けるまで待ちます。
+func (in *Integration) turnOn(ctx context.Context, s *session) error {
+	if on, _ := s.state(); on {
+		return nil
+	}
+	if _, err := in.setPower(ctx, s, true); err != nil {
+		return err
+	}
+	if on, _ := s.state(); !on {
+		return errors.New("テレビの電源が入ったことを確かめられませんでした")
+	}
+	time.Sleep(bootWait)
+	return nil
+}
+
+// tune は、放送の種類、チャンネルの番号の順にキーを押します。
+func (in *Integration) tune(ctx context.Context, s *session, id string) error {
+	i := slices.IndexFunc(channels, func(c channel) bool { return c.ID == id })
+	if i < 0 {
+		return fmt.Errorf("チャンネル %q はありません", id)
+	}
+	if err := in.turnOn(ctx, s); err != nil {
+		return err
+	}
+	if err := s.press(channels[i].band); err != nil {
+		return err
+	}
+	time.Sleep(bandWait)
+	return s.press(channels[i].number)
+}
+
+// openURL は、URL に対応するアプリで開き、分かる範囲で、そのアプリが前面に出たことを確かめます。
+func (in *Integration) openURL(ctx context.Context, s *session, link string) error {
+	if err := in.turnOn(ctx, s); err != nil {
+		return err
+	}
+	link, app := resolve(link)
+	if err := s.open(link); err != nil {
+		return err
+	}
+	if app == "" || s.currentApp() == "" {
+		return nil // 知らないアプリと、アプリを知らせないテレビでは確かめられない
+	}
+	ctx, cancel := context.WithTimeout(ctx, appWait)
+	defer cancel()
+	if err := s.wait(ctx, func() bool { return s.app == app }); err != nil {
+		return errors.New("URL は送りましたが、テレビでアプリが開いたことを確かめられませんでした")
+	}
+	return nil
 }
 
 // changeVolume は、テレビが知らせる音量で、効いたことを確かめます。
@@ -165,15 +254,20 @@ func (in *Integration) current(s *session) device.Device {
 	on, _ := s.state()
 	d := in.device(on, device.Confirmed)
 	if v := s.currentVolume(); on && v != (volume{}) {
-		level, name := float64(v.level), "音量"
-		if v.muted {
-			name = "音量(消音中)"
-		}
-		d.Measurements = []device.Measurement{{Name: name, Value: &level, At: v.at}}
+		d.Volume = &device.Volume{Level: v.level, Max: v.max, Muted: v.muted}
+	}
+	if app := s.currentApp(); on && app != "" {
+		d.App = &device.Option{ID: app, Name: cmp.Or(appNames[app], app)}
 	}
 	return d
 }
 
 func (in *Integration) device(on bool, c device.Certainty) device.Device {
-	return device.Device{ID: "tv", Name: in.name, Certainty: c, Power: &device.Power{On: on}, Buttons: buttons}
+	d := device.Device{
+		ID: "tv", Name: in.name, Certainty: c, Power: &device.Power{On: on}, OpensURL: true, Buttons: buttons,
+	}
+	for _, c := range channels {
+		d.Channels = append(d.Channels, c.Option)
+	}
+	return d
 }

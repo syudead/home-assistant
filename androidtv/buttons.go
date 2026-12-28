@@ -20,6 +20,28 @@ var apps = map[string]string{
 	"prime-video": "https://app.primevideo.com",
 }
 
+// channel は放送のチャンネルです。リモコンの放送の種類と番号のキーで選びます。
+type channel struct {
+	device.Option
+	band, number int
+}
+
+var numberKeys = []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 7, 227, 228} // リモコンの 1〜12
+
+var channels = func() []channel {
+	var out []channel
+	for _, b := range []struct {
+		id, name string
+		key      int
+	}{{"gr", "地デジ", 236}, {"bs", "BS", 238}} {
+		for i, key := range numberKeys {
+			n := strconv.Itoa(i + 1)
+			out = append(out, channel{device.Option{ID: b.id + "-" + n, Name: b.name + " " + n}, b.key, key})
+		}
+	}
+	return out
+}()
+
 var buttons = func() []device.Button {
 	key := func(code int, name string, role device.Role, group string) device.Button {
 		return device.Button{ID: "key:" + strconv.Itoa(code), Name: name, Role: role, Group: group}
@@ -41,7 +63,7 @@ var buttons = func() []device.Button {
 	}
 	const tv = "放送"
 	out = append(out, key(236, "地デジ", "", tv), key(238, "BS", "", tv), key(239, "CS", "", tv))
-	for i, code := range []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 7, 227, 228} {
+	for i, code := range numberKeys {
 		out = append(out, key(code, strconv.Itoa(i+1), "", tv))
 	}
 	out = append(out,

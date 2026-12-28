@@ -18,6 +18,8 @@ const (
 	cacheTTL = time.Minute
 	// 更新の連打や、エラー中の再取得で上限を使い切らないための間隔。
 	minInterval = 10 * time.Second
+	// 繰り返し押すときに、機器が取りこぼさないための間隔。
+	repeatInterval = 300 * time.Millisecond
 )
 
 // Hub は連携部を束ね、すべての機器を1つの一覧として扱えるようにします。
@@ -197,9 +199,19 @@ func (h *Hub) Send(ctx context.Context, id string, cmd Command) (Device, error) 
 	if err := d.Check(cmd); err != nil {
 		return Device{}, err
 	}
-	next, err := s.in.Send(ctx, d, cmd)
-	if err != nil {
-		return Device{}, err
+	times := max(cmd.Repeat, 1)
+	cmd.Repeat = 0
+	next := d
+	for i := range times {
+		if i > 0 {
+			time.Sleep(repeatInterval)
+		}
+		if next, err = s.in.Send(ctx, next, cmd); err != nil {
+			if times > 1 {
+				err = fmt.Errorf("%d回のうち%d回目で止まりました: %w", times, i+1, err)
+			}
+			return Device{}, err
+		}
 	}
 	s.replace(next)
 	return s.public(next), nil

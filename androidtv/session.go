@@ -15,8 +15,8 @@ import (
 const idleTimeout = 16 * time.Second
 
 // 音量の機能を宣言しないと、テレビは音量を知らせてこない。
-// 使う機能の組み合わせ: ping、キー、電源、音量、アプリを開く
-const features = 1<<0 | 1<<1 | 1<<5 | 1<<6 | 1<<9
+// 使う機能の組み合わせ: ping、キー、文字入力(今のアプリを知るため)、電源、音量、アプリを開く
+const features = 1<<0 | 1<<1 | 1<<2 | 1<<5 | 1<<6 | 1<<9
 
 // つないだ直後のキーを、AQUOS は無視する。0秒では効かず、1.5秒では効くことを実機で確かめた。
 // テストで縮めるため、定数にはしない。
@@ -35,6 +35,7 @@ type session struct {
 	on      bool
 	known   bool // on をテレビから受け取った
 	volume  volume
+	app     string        // 前面のアプリのパッケージ名。まだ届いていなければ空
 	err     error         // 切れた理由
 	changed chan struct{} // 上の項目が変わるたびに閉じて差し替える
 }
@@ -111,6 +112,19 @@ func (s *session) handle(msg message) error {
 		}
 		s.update(func() { s.on, s.known = start.ints[1] != 0, true })
 	}
+	if b, ok := msg.bytes[20]; ok { // remote_ime_key_inject
+		inject, err := parse(b)
+		if err != nil {
+			return err
+		}
+		info, err := parse(inject.bytes[1])
+		if err != nil {
+			return err
+		}
+		if app := string(info.bytes[12]); app != "" {
+			s.update(func() { s.app = app })
+		}
+	}
 	if b, ok := msg.bytes[50]; ok { // remote_set_volume_level
 		v, err := parse(b)
 		if err != nil {
@@ -159,6 +173,12 @@ func (s *session) currentVolume() volume {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.volume
+}
+
+func (s *session) currentApp() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.app
 }
 
 func (s *session) press(key int) error {

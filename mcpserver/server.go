@@ -3,6 +3,8 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -29,7 +31,7 @@ func Handler(hub *device.Hub) http.Handler {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "list_devices",
 		Title: "機器の一覧と状態",
-		Description: "家の機器と、今の状態、できること(power, climate, brightness, buttons)、選べる値、室温などの測定値を返します。家電は動きません。" +
+		Description: "家の機器と、今の状態、できること(power, climate, brightness, volume, channels, opensURL, app, hasLibrary, hasSchedule, buttons)、選べる値、室温などの測定値を返します。家電は動きません。" +
 			"certainty が estimated なら最後に送った操作からの推定、unknown なら状態は不明です。errors があるとき、その機器の内容は前回取得したものです。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, t.list)
@@ -37,8 +39,32 @@ func Handler(hub *device.Hub) http.Handler {
 		Name:  "control_device",
 		Title: "機器の操作",
 		Description: "機器に操作を1回送ります。実際の家電が動きます。変える項目だけを指定してください。" +
-			"button は他の項目と同時に指定できません。停止中のエアコンを動かすには power に true を指定します(climate と同時に指定できます)。",
+			"button, volume, channel, url は、他の項目と同時に指定できません。" +
+			"動画を流すときは、検索などで実際のページの URL を見つけて url に渡してください。URL を推測で作らないでください。" +
+			"停止中のエアコンを動かすには power に true を指定します(climate と同時に指定できます)。",
 	}, t.control)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "control_devices",
+		Title: "続けて操作",
+		Description: "複数の操作を、上から順に1回ずつ送ります。別々の機器でも構いません。実際の家電が動きます。" +
+			"1つでも失敗すると、そこで止めて残りは送りません。results は送れた操作の結果、error は止まった理由です。" +
+			"テレビの画面を移るときなど、次の操作まで待つ必要があれば waitSeconds を指定してください。",
+	}, t.controlAll)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "list_recordings",
+		Title: "録画の一覧と検索",
+		Description: "hasLibrary が true の機器(レコーダー)の録画を返します。機器は動きません。query を指定すると題名で探し、新しい順に返します。" +
+			"query がないと folder の中を返します。folder が true の項目は、その id を folder に渡すと中を見られます。" +
+			"resumeSeconds は前回見終えた位置です。",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, t.recordings)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "list_reservations",
+		Title: "録画予約の一覧",
+		Description: "hasSchedule が true の機器(レコーダー)の録画予約を返します。機器は動きません。" +
+			"problem がある予約は、録画できないおそれがあります。予約の追加や取り消しはできません。",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, t.reservations)
 
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
@@ -79,12 +105,44 @@ func (t tools) list(ctx context.Context, _ *mcp.CallToolRequest, in listInput) (
 	return nil, out, nil
 }
 
+type recordingsInput struct {
+	ID     string `json:"id" jsonschema:"list_devices が返す機器の id"`
+	Query  string `json:"query,omitempty" jsonschema:"題名に含まれる言葉。全角と半角、大文字と小文字は区別しない"`
+	Folder string `json:"folder,omitempty" jsonschema:"見るフォルダの id。省略するとすべての録画"`
+	Offset int    `json:"offset,omitempty" jsonschema:"何件目から返すか(0から)"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"返す件数(1〜100、省略すると30)"`
+}
+
+func (t tools) recordings(ctx context.Context, _ *mcp.CallToolRequest, in recordingsInput) (*mcp.CallToolResult, any, error) {
+	page, err := t.hub.Browse(ctx, in.ID, device.Query{Folder: in.Folder, Text: in.Query, Offset: in.Offset, Limit: in.Limit})
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, page, nil
+}
+
+type reservationsInput struct {
+	ID string `json:"id" jsonschema:"list_devices が返す機器の id"`
+}
+
+func (t tools) reservations(ctx context.Context, _ *mcp.CallToolRequest, in reservationsInput) (*mcp.CallToolResult, any, error) {
+	list, err := t.hub.Reservations(ctx, in.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, map[string]any{"reservations": list}, nil
+}
+
 type controlInput struct {
 	ID         string        `json:"id" jsonschema:"list_devices が返す機器の id"`
 	Power      *bool         `json:"power,omitempty" jsonschema:"true でオン、false でオフ"`
 	Climate    *climateInput `json:"climate,omitempty" jsonschema:"温度調整で変える項目"`
 	Brightness *int          `json:"brightness,omitempty" jsonschema:"明るさ(0〜100)"`
+	Volume     *int          `json:"volume,omitempty" jsonschema:"音量。volume のある機器だけ。0〜volume.max"`
+	Channel    string        `json:"channel,omitempty" jsonschema:"映す放送のチャンネルの id(channels[].id)。電源が切れていれば入れる"`
+	URL        string        `json:"url,omitempty" jsonschema:"再生する動画や番組のページの URL(https)。opensURL が true の機器だけ。電源が切れていれば入れる"`
 	Button     string        `json:"button,omitempty" jsonschema:"押すボタンの id(buttons[].id)"`
+	Repeat     int           `json:"repeat,omitempty" jsonschema:"button を押す回数(1〜20)。30秒送りを3回、など"`
 }
 
 type climateInput struct {
@@ -96,15 +154,84 @@ type climateInput struct {
 }
 
 func (t tools) control(ctx context.Context, _ *mcp.CallToolRequest, in controlInput) (*mcp.CallToolResult, any, error) {
-	cmd := device.Command{Power: in.Power, Brightness: in.Brightness, Button: in.Button}
-	if in.Climate != nil {
-		ch := device.ClimateChange(*in.Climate)
-		cmd.Climate = &ch
-	}
 	// 途中で接続が切れても、送信は最後まで行う。
-	d, err := t.hub.Send(context.WithoutCancel(ctx), in.ID, cmd)
+	d, err := t.hub.Send(context.WithoutCancel(ctx), in.ID, in.command())
 	if err != nil {
 		return nil, nil, err
 	}
 	return nil, map[string]any{"result": "送信しました", "device": d}, nil
+}
+
+func (in controlInput) command() device.Command {
+	cmd := device.Command{Power: in.Power, Brightness: in.Brightness, Volume: in.Volume,
+		Channel: in.Channel, URL: in.URL, Button: in.Button, Repeat: in.Repeat}
+	if in.Climate != nil {
+		ch := device.ClimateChange(*in.Climate)
+		cmd.Climate = &ch
+	}
+	return cmd
+}
+
+const (
+	maxSteps    = 20
+	maxStepWait = 10 // 秒
+)
+
+type controlAllInput struct {
+	Steps []stepInput `json:"steps" jsonschema:"送る操作(1〜20件)"`
+}
+
+type stepInput struct {
+	controlInput
+	WaitSeconds float64 `json:"waitSeconds,omitempty" jsonschema:"この操作のあと、次の操作まで待つ秒数(0〜10)"`
+}
+
+type controlAllOutput struct {
+	Results []stepResult `json:"results"`         // 送れた操作
+	Error   string       `json:"error,omitempty"` // 空でなければ、次の操作で止まった
+}
+
+type stepResult struct {
+	ID     string `json:"id"`
+	Result string `json:"result"`
+	// 同じ一覧を何度も返さないよう、選べる値は省く。
+	Power  *device.Power  `json:"power,omitempty"`
+	Volume *device.Volume `json:"volume,omitempty"`
+	App    *device.Option `json:"app,omitempty"`
+}
+
+func (t tools) controlAll(ctx context.Context, _ *mcp.CallToolRequest, in controlAllInput) (*mcp.CallToolResult, any, error) {
+	if len(in.Steps) == 0 || len(in.Steps) > maxSteps {
+		return nil, nil, fmt.Errorf("操作は 1〜%d 件で指定してください。何も送っていません", maxSteps)
+	}
+	for i, s := range in.Steps {
+		if s.WaitSeconds < 0 || s.WaitSeconds > maxStepWait {
+			return nil, nil, fmt.Errorf("%d件目の waitSeconds は 0〜%d で指定してください。何も送っていません", i+1, maxStepWait)
+		}
+	}
+	out := controlAllOutput{Results: []stepResult{}}
+	for i, s := range in.Steps {
+		// 依頼した側がいなくなったら、残りは送らない。送り始めた操作は最後まで行う。
+		err := ctx.Err()
+		var d device.Device
+		if err == nil {
+			d, err = t.hub.Send(context.WithoutCancel(ctx), s.ID, s.command())
+		}
+		if err != nil {
+			out.Error = fmt.Sprintf("%d件目で止まりました。それより後は送っていません: %v", i+1, err)
+			text, err := json.Marshal(out)
+			if err != nil {
+				return nil, nil, err
+			}
+			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, out, nil
+		}
+		out.Results = append(out.Results, stepResult{ID: s.ID, Result: "送信しました", Power: d.Power, Volume: d.Volume, App: d.App})
+		if i < len(in.Steps)-1 {
+			select {
+			case <-time.After(time.Duration(s.WaitSeconds * float64(time.Second))):
+			case <-ctx.Done():
+			}
+		}
+	}
+	return nil, out, nil
 }

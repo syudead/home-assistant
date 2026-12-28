@@ -68,6 +68,14 @@ func (f *Fake) Send(_ context.Context, d device.Device, cmd device.Command) (dev
 	return d, nil
 }
 
+func (f *Fake) Browse(_ context.Context, _ device.Device, q device.Query) (device.Page, error) {
+	return device.Page{Entries: []device.Entry{{ID: "r1", Title: "録画 " + q.Text}}, Total: 1}, f.Err
+}
+
+func (f *Fake) Reservations(context.Context, device.Device) ([]device.Reservation, error) {
+	return []device.Reservation{{ID: "s1", Title: "予約"}}, f.Err
+}
+
 // New は、できることの組み合わせが Nature Remo の家電とは違う機器を持つ Fake を返します。
 func New() *Fake {
 	temp, co2 := 21.5, 640.0

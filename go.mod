@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	golang.org/x/text v0.32.0
 	google.golang.org/protobuf v1.36.12
 )
 

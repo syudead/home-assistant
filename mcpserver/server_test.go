@@ -62,7 +62,7 @@ func TestListDoesNotOperate(t *testing.T) {
 	fake, srv := serve(t)
 	s := connect(t, srv)
 	tools, err := s.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 2 {
+	if err != nil || len(tools.Tools) != 5 {
 		t.Fatalf("%+v, %v", tools, err)
 	}
 	text, ok := call(t, s, "list_devices", `{}`)
@@ -140,5 +140,47 @@ func TestPlainHTTP(t *testing.T) {
 				t.Errorf("%d %s, sends = %v", res.StatusCode, body, fake.Sends)
 			}
 		})
+	}
+}
+
+func TestControlAll(t *testing.T) {
+	fake, srv := serve(t)
+	s := connect(t, srv)
+	text, ok := call(t, s, "control_devices", `{"steps":[
+		{"id":"fake:lamp","brightness":10},{"id":"fake:blind","button":"o","repeat":2,"waitSeconds":0.01},{"id":"fake:lamp","power":false}]}`)
+	if !ok || len(fake.Sends) != 4 || strings.Count(text, "送信しました") != 3 {
+		t.Errorf("%s, sends = %v", text, fake.Sends)
+	}
+
+	// 失敗したら、残りを送らず、どこまで送ったかを返す。
+	fake.Sends = nil
+	text, ok = call(t, s, "control_devices", `{"steps":[
+		{"id":"fake:lamp","power":true},{"id":"fake:blind","button":"none"},{"id":"fake:lamp","power":false}]}`)
+	if ok || len(fake.Sends) != 1 || strings.Count(text, "送信しました") != 1 || !strings.Contains(text, "2件目で止まりました") {
+		t.Errorf("%s, sends = %v", text, fake.Sends)
+	}
+
+	fake.Sends = nil
+	for _, args := range []string{`{"steps":[]}`, `{"steps":[{"id":"fake:lamp","power":true,"waitSeconds":11}]}`, `{"steps":[{"id":"fake:lamp","powr":true}]}`} {
+		if text, ok := call(t, s, "control_devices", args); ok || len(fake.Sends) != 0 {
+			t.Errorf("%s: %s, sends = %v", args, text, fake.Sends)
+		}
+	}
+}
+
+func TestRecorder(t *testing.T) {
+	fake, srv := serve(t)
+	s := connect(t, srv)
+	if text, ok := call(t, s, "list_recordings", `{"id":"fake:lamp","query":"映画"}`); !ok || !strings.Contains(text, "録画 映画") {
+		t.Errorf("%s", text)
+	}
+	if text, ok := call(t, s, "list_reservations", `{"id":"fake:lamp"}`); !ok || !strings.Contains(text, `"title":"予約"`) {
+		t.Errorf("%s", text)
+	}
+	if text, ok := call(t, s, "list_recordings", `{"id":"fake:lamp","limit":101}`); ok {
+		t.Errorf("%s", text)
+	}
+	if len(fake.Sends) != 0 {
+		t.Errorf("一覧だけで操作している: %v", fake.Sends)
 	}
 }

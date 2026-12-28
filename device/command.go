@@ -3,6 +3,7 @@ package device
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,8 +15,16 @@ type Command struct {
 	Power      *bool          `json:"power,omitempty"`
 	Climate    *ClimateChange `json:"climate,omitempty"`
 	Brightness *int           `json:"brightness,omitempty"`
-	Button     string         `json:"button,omitempty"` // Button.ID
+	Volume     *int           `json:"volume,omitempty"`
+	// Channel と URL は、電源が切れていれば入れてから、その番組や動画を映します。
+	Channel string `json:"channel,omitempty"` // Device.Channels の ID
+	URL     string `json:"url,omitempty"`
+	Button  string `json:"button,omitempty"` // Button.ID
+	Repeat  int    `json:"repeat,omitempty"` // Button を押す回数。0 は1回
 }
+
+// MaxRepeat は、ボタンを1回の操作で押せる回数の上限です。
+const MaxRepeat = 20
 
 // ClimateChange は温度調整で変えたい項目です。空の項目は今の設定を引き継ぎます。
 // 今の設定が新しいモードで選べないときの値は、連携部か機器が決めます。
@@ -39,17 +48,51 @@ func invalid(format string, args ...any) error {
 // Check は、cmd がこの機器にできる操作かを調べます。
 func (d Device) Check(cmd Command) error {
 	setting := cmd.Climate != nil || cmd.Brightness != nil
+	single := 0 // ほかの操作と一緒に送れないもの
+	for _, set := range []bool{cmd.Button != "", cmd.Volume != nil, cmd.Channel != "", cmd.URL != ""} {
+		if set {
+			single++
+		}
+	}
 	switch {
-	case cmd.Button == "" && cmd.Power == nil && !setting:
+	case single == 0 && cmd.Power == nil && !setting:
 		return invalid("操作の内容がありません")
-	case cmd.Button != "" && (cmd.Power != nil || setting):
-		return invalid("ボタンと他の操作は同時に送れません")
+	case single > 1 || single == 1 && (cmd.Power != nil || setting):
+		return invalid("ボタン、音量、チャンネル、URL は、他の操作と同時に送れません")
+	case cmd.Repeat != 0 && (cmd.Button == "" || cmd.Repeat < 1 || cmd.Repeat > MaxRepeat):
+		return invalid("繰り返しは、ボタンを押すときに 1〜%d 回で指定してください", MaxRepeat)
 	case cmd.Power != nil && !*cmd.Power && setting:
 		return invalid("オフと設定の変更は同時に送れません")
 	}
 
-	if cmd.Button != "" && !slices.ContainsFunc(d.Buttons, func(b Button) bool { return b.ID == cmd.Button }) {
-		return invalid("%s に %q というボタンはありません", d.Name, cmd.Button)
+	if cmd.Button != "" {
+		i := slices.IndexFunc(d.Buttons, func(b Button) bool { return b.ID == cmd.Button })
+		if i < 0 {
+			return invalid("%s に %q というボタンはありません", d.Name, cmd.Button)
+		}
+		if cmd.Repeat > 1 && d.Buttons[i].Role == RolePower {
+			return invalid("押すたびに入と切が切り替わる電源ボタンは、繰り返せません")
+		}
+	}
+	if cmd.Volume != nil {
+		if d.Volume == nil {
+			return invalid("%s の今の音量が分からないので、値では指定できません。電源が入っているか確かめてください", d.Name)
+		}
+		if *cmd.Volume < 0 || *cmd.Volume > d.Volume.Max {
+			return invalid("音量は 0〜%d で指定してください", d.Volume.Max)
+		}
+	}
+	if cmd.Channel != "" && !slices.ContainsFunc(d.Channels, func(o Option) bool { return o.ID == cmd.Channel }) {
+		return choose("チャンネル", cmd.Channel, d.Channels)
+	}
+	if cmd.URL != "" {
+		if !d.OpensURL {
+			return invalid("%s は URL を開けません", d.Name)
+		}
+		// アプリの内部機能を呼ぶ intent: などを通さない。
+		if u, err := url.Parse(cmd.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return invalid("https:// で始まる動画や番組のページの URL を指定してください")
+		}
 	}
 	if cmd.Power != nil && d.Power == nil {
 		return invalid("%s は電源のオンとオフに対応していません", d.Name)

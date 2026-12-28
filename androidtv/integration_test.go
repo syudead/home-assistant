@@ -39,7 +39,7 @@ type fakeTV struct {
 }
 
 func newFakeTV(t *testing.T) *fakeTV {
-	warmUp = 100 * time.Millisecond
+	warmUp, bootWait, bandWait = 100*time.Millisecond, 0, 0
 	credential, err := newCredential()
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +129,9 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 	sendVolume := func(v int) {
 		writeFrame(c, field(50, append(field(6, 100), field(7, v)...)))
 	}
+	sendApp := func(app string) {
+		writeFrame(c, field(20, field(1, field(12, app))))
+	}
 	var started time.Time
 	r := bufio.NewReader(c)
 	writeFrame(c, field(1, field(1, 0x26f)))
@@ -144,6 +147,7 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 			started = time.Now()
 			start(on)
 			sendVolume(tv.volume)
+			sendApp("com.google.android.tvlauncher")
 			writeFrame(c, field(8, field(1, 42)))
 		case m.bytes[9] != nil:
 			pong, _ := parse(m.bytes[9])
@@ -164,11 +168,17 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 					tv.volume++
 					sendVolume(tv.volume)
 				}
+			case 25:
+				tv.volume--
+				sendVolume(tv.volume)
 			}
 			tv.mu.Unlock()
 		case m.bytes[90] != nil:
 			l, _ := parse(m.bytes[90])
 			tv.record("open " + string(l.bytes[1]))
+			if strings.Contains(string(l.bytes[1]), "youtube") {
+				sendApp("com.google.android.youtube.tv")
+			}
 		}
 	}
 }
@@ -260,8 +270,8 @@ func TestPowerAndButtons(t *testing.T) {
 		t.Errorf("オンのあと = %+v", d)
 	}
 	send(device.Command{Power: &on})
-	if m := send(device.Command{Button: "key:24"}).Measurements; len(m) != 1 || *m[0].Value != 27 {
-		t.Errorf("音量を上げたあと = %+v", m)
+	if v := send(device.Command{Button: "key:24"}).Volume; v == nil || v.Level != 27 {
+		t.Errorf("音量を上げたあと = %+v", v)
 	}
 	send(device.Command{Button: "app:youtube"})
 	tv.wantGot("key 26/3", "key 24/3", "open https://www.youtube.com")
@@ -372,4 +382,49 @@ func TestVolumeDidNotChange(t *testing.T) {
 		t.Error("音量が変わらないのに成功になった")
 	}
 	tv.wantGot("key 24/3")
+}
+
+// 目的の番組や動画を1回で映す。電源が切れていれば、先に入れる。
+func TestWatch(t *testing.T) {
+	tv, hub := setup(t)
+	send := func(cmd device.Command) (device.Device, error) { return hub.Send(t.Context(), "androidtv:tv", cmd) }
+
+	if _, err := send(device.Command{URL: "https://youtu.be/abc?si=x&t=30"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send(device.Command{Channel: "bs-10"}); err != nil {
+		t.Fatal(err)
+	}
+	volume := 23
+	if d, err := send(device.Command{Volume: &volume}); err != nil || d.Volume.Level != 23 {
+		t.Fatalf("音量 = %+v, err = %v", d.Volume, err)
+	}
+	if _, err := send(device.Command{Button: "key:22", Repeat: 2}); err != nil {
+		t.Fatal(err)
+	}
+	tv.wantGot("key 26/3", "open https://www.youtube.com/watch?t=30&v=abc", "key 238/3", "key 7/3",
+		"key 25/3", "key 25/3", "key 25/3", "key 22/3", "key 22/3")
+
+	for _, cmd := range []device.Command{
+		{URL: "intent://x"}, {URL: "http://192.168.0.1/"}, {Channel: "gr-13"}, {Button: "key:22", Repeat: 21},
+		{Button: "key:22", Volume: &volume}, {Channel: "gr-1", Repeat: 2},
+	} {
+		if _, err := send(cmd); err == nil {
+			t.Errorf("%+v を送れた", cmd)
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	for link, want := range map[string]string{
+		"https://m.youtube.com/watch?v=abc&feature=share": "https://www.youtube.com/watch?v=abc",
+		"https://www.youtube.com/shorts/abc":              "https://www.youtube.com/watch?v=abc",
+		"https://www.youtube.com/playlist?list=PL1":       "https://www.youtube.com/playlist?list=PL1",
+		"https://www.netflix.com/jp/title/80057281?s=i":   "https://www.netflix.com/title/80057281?source=30",
+		"https://notyoutube.com/watch?v=abc":              "https://notyoutube.com/watch?v=abc",
+	} {
+		if got, _ := resolve(link); got != want {
+			t.Errorf("resolve(%q) = %q, want %q", link, got, want)
+		}
+	}
 }
