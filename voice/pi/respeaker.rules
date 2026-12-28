@@ -1,0 +1,2 @@
+# 音声端末が reSpeaker XVF3800 を再起動できるようにする
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2886", ATTR{idProduct}=="001a", GROUP="audio", MODE="0660"

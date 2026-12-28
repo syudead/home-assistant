@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          sdk=$(sed -n 's/^ARG SDK=//p' voice/Dockerfile)
+          sdk=$(sed -n 's/^sdk=//p' voice/pi/install.sh)
           git init -q ../sdk && cd ../sdk
           git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD
           mkdir ../out

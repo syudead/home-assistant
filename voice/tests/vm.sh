@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e.sh が仮想マシンの中で動かす。仮想の reSpeaker を作り、端末のイメージの中身をその音声機器で動かす。
+# e2e.sh が仮想マシンの中で動かす。仮想の reSpeaker を作り、端末を入れた OS の中身をその音声機器で動かす。
 # 使い方: vm.sh <作業フォルダ> <このフォルダ> <SDK の linux/tests>
 set -euo pipefail
 cd "$1"
@@ -21,8 +21,8 @@ feed() {
 }
 feed | aplay -q -D hw:Array,1 -t raw -f S16_LE -r 16000 -c 2 & microphone=$!
 arecord -q -D hw:Array,1 -f S16_LE -r 16000 -c 2 -d 60 reply.wav & recorder=$!
-env -i PATH=/opt/muse/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin PYTHONUNBUFFERED=1 FAKE_MUSE_DIR=/out \
-    PYTHONPATH=/fake:/sdk-tests chroot "$root" python /opt/terminal.py run > log 2>&1 & terminal=$!
+env -i PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin PYTHONUNBUFFERED=1 FAKE_MUSE_DIR=/out \
+    PYTHONPATH=/fake:/sdk-tests chroot "$root" /opt/voice-terminal/bin/python /opt/voice-terminal/terminal.py run > log 2>&1 & terminal=$!
 until_ 'Listening locally' 1 40
 sleep 1
 touch speak

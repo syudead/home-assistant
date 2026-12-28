@@ -1,9 +1,11 @@
-"""「Hey Muse」で Muse と話す音声端末。Muse Gadget SDK の Linux 版を、コンテナの中で動かす。
+"""「Hey Muse」で Muse と話す音声端末。Muse Gadget SDK の Linux 版を使う。
 
   terminal.py run   待ち受けと通話。登録や音声機器がまだなら、できるまで待つ。
-  terminal.py pair  Muse アプリに登録する。Bluetooth は、標準入出力の先にいる PC(setup.ps1)が受け持つ。
+  terminal.py pair  Windows で Muse アプリに登録する。Bluetooth は、標準入出力の先の pc.ps1 が受け持つ。
+                    Raspberry Pi では、SDK の musegadget pair を使う。
 """
 import asyncio
+import ctypes
 import io
 import logging
 import math
@@ -14,8 +16,10 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import types
 import wave
+from pathlib import Path
 
 from musegadget import config, identity, tls
 from musegadget.pair import PairOutcome, pair
@@ -67,6 +71,45 @@ def card_present():
     except (OSError, subprocess.TimeoutExpired):
         return False
     return f": {CARD} [" in listed
+
+
+def find_respeaker():
+    for device in Path("/sys/bus/usb/devices").glob("*"):
+        try:
+            if ((device / "idVendor").read_text(), (device / "idProduct").read_text()) == ("2886\n", "001a\n"):
+                return "/dev/bus/usb/{:03d}/{:03d}".format(
+                    int((device / "busnum").read_text()), int((device / "devnum").read_text()))
+        except OSError:
+            continue
+    return None
+
+
+def reset_microphone():
+    """reSpeaker XVF3800 を再起動し、つながり直すまで待つ。
+
+    電源が入ったまま Raspberry Pi だけが再起動すると、音を取れなくなることがある。命令は Seeed の xvf_host.py の
+    REBOOT と同じ。https://forum.seeedstudio.com/t/respeaker-xvf3800-hangs-after-computer-reboot/294782
+    """
+    import fcntl
+
+    path = find_respeaker()
+    if path is None:
+        return
+    log.info("reSpeaker を再起動します")
+    value = ctypes.create_string_buffer(b"\x01", 1)
+    # struct usbdevfs_ctrltransfer: 機器あてのベンダー要求、命令 7、宛先 48、1 バイト、1 秒
+    request = struct.pack("@BBHHHIP", 0x40, 0, 7, 48, 1, 1000, ctypes.addressof(value))
+    try:
+        with open(path, "r+b", buffering=0) as device:
+            fcntl.ioctl(device, 0xC0185500, request)   # USBDEVFS_CONTROL
+    except OSError as exc:
+        # 応答の前に切れることがあるので、失敗とは限らない
+        log.info("reSpeaker の応答: %s", exc)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and find_respeaker() == path:
+        time.sleep(0.1)
+    while time.monotonic() < deadline and not card_present():
+        time.sleep(0.5)
 
 
 def play(wav):
@@ -126,6 +169,7 @@ async def listen(link, vm_id):
 async def terminal(link):
     told = None
     delay = RETRY_MIN_S
+    await asyncio.to_thread(reset_microphone)
     while True:
         if link.vm_id is None:
             waiting = "Muse につながるのを待っています(未登録なら先に登録してください)"
@@ -146,6 +190,8 @@ async def terminal(link):
         delay = RETRY_MIN_S if listened else min(delay * 2, RETRY_MAX_S)
         log.info("待ち受けが止まりました。%d 秒後にやり直します", delay)
         await asyncio.sleep(delay)
+        if not listened:
+            await asyncio.to_thread(reset_microphone)
 
 
 def read_sdk_token():
@@ -165,7 +211,7 @@ async def run():
         loop.add_signal_handler(signum, link.stop)
     service = asyncio.create_task(link.run())
     helpers = [asyncio.create_task(terminal(link)), asyncio.create_task(link.keep_token_fresh())]
-    # どれかが予期せず終わったら、コンテナごと落として再起動に任せる
+    # どれかが予期せず終わったら、プログラムごと終わらせて再起動に任せる
     await asyncio.wait([service, *helpers], return_when=asyncio.FIRST_COMPLETED)
     link.stop()
     for task in helpers:

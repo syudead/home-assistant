@@ -116,6 +116,7 @@ if __name__ == "__main__":
     terminal.MISSING = "マイクかスピーカーが見つかりません。Windows の「サウンド」の設定で確かめてください"
     terminal.card_present = _microphone_present
     terminal.play = _play
+    terminal.reset_microphone = lambda: None
     try:
         terminal.main()
     except KeyboardInterrupt:

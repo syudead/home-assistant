@@ -2,7 +2,7 @@
 name: voice-windows
 on:
   push:
-    paths: [voice/*, voice/tests/*, "!voice/README.md", .github/workflows/voice-windows.yml]
+    paths: [voice/*, voice/pi/*, voice/tests/*, "!voice/README.md", .github/workflows/voice-windows.yml]
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends g++-mingw-w64-x86-64 sox
-          sdk=$(sed -n 's/^ARG SDK=//p' voice/Dockerfile)
+          sdk=$(sed -n 's/^sdk=//p' voice/pi/install.sh)
           git init -q ../sdk
           (cd ../sdk && git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD)
           mkdir out
@@ -45,6 +45,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with: {name: library, path: out}
+      - name: 登録用の Bluetooth の部品と、Raspberry Pi に送るもの
+        shell: powershell
+        run: |
+          . ./voice/bridge.ps1
+          $problem = [MuseBridge]::Problem()
+          ./voice/pi/setup.ps1 -Pi test -PackOnly
+          $names = (tar.exe -tf voice.tar) -join ' '
+          tar.exe -xf voice.tar install.sh
+          $cr = [IO.File]::ReadAllText("$PWD\install.sh").Contains("`r")
+          "::notice title=windows::Bluetooth: $problem / $names / CR: $cr"
+          if ($names -ne 'install.sh asound.conf voice-terminal.service respeaker.rules terminal.py' -or $cr) { exit 1 }
       - shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'

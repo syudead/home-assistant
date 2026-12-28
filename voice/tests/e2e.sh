@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 仮想の音声機器と模擬の Muse を使い、呼びかけから返事までをコンテナで通す。GitHub Actions で動かす。
+# 仮想の音声機器と模擬の Muse を使い、呼びかけから返事までを通す。GitHub Actions で動かす。
 # 使い方: e2e.sh <イメージ> <SDK の linux/tests>
 set -Eeuo pipefail
 trap 'echo "::error title=e2e::$LINENO 行目で失敗: $BASH_COMMAND"' ERR
@@ -17,7 +17,7 @@ ja() { echo "$1" | open_jtalk -x /var/lib/mecab/dic/open-jtalk/naist-jdic -m "$j
 # 前後に無音を付けた 16 kHz モノラルにする
 norm() { sox "$1" -r 16000 -c 1 -b 16 "$2" gain -n -6 pad 1.5 1.5; }
 wakes() {   # <音声> [感度]
-    docker run --rm -v "$work:/w:ro" -e LD_LIBRARY_PATH=/opt/muse/lib/musegadget --entrypoint ww-run "$image" --sensitivity "${2:-default}" "/w/$1" > ww.log 2>&1 || { sed 's/^/::error title=ww-run::/' ww.log >&2; echo -1; return; }
+    docker run --rm -v "$work:/w:ro" -e LD_LIBRARY_PATH=/opt/voice-terminal/lib/musegadget "$image" /opt/voice-terminal/bin/ww-run --sensitivity "${2:-default}" "/w/$1" > ww.log 2>&1 || { sed 's/^/::error title=ww-run::/' ww.log >&2; echo -1; return; }
     grep -c '^wake' ww.log || true
 }
 
@@ -77,29 +77,9 @@ sox wake-tight.wav tight.wav said.wav pad 0 3
 sox -n -r 16000 -b 16 right.wav synth "$(soxi -D said.wav)" sine 5000 gain -6
 sox -M said.wav right.wav mic.wav
 
-mkdir state out && chmod 777 out
+mkdir state out
 echo "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"token_type\":\"device\",\"node_id\":\"gadget-abcdef\",\"access_token_saved_at\":$(date +%s)}" > state/pairing.json
 chmod 600 state/pairing.json && sudo chown -R 0:0 state
-
-# --- compose.yaml の制限のもとで動き、音声機器がなければ待つ ---
-sudo mkdir -p /dev/snd
-cat > override.yaml <<Y
-services:
-  voice:
-    image: $image
-    pull_policy: never
-    environment: {FAKE_MUSE_DIR: /out, PYTHONPATH: "/fake:/sdk-tests"}
-    volumes: ["$work/state:/var/lib/musegadget", "$work/out:/out", "$here:/fake:ro", "$sdk_tests:/sdk-tests:ro"]
-Y
-compose() { docker compose -f "$here/../compose.yaml" -f "$work/override.yaml" "$@"; }
-compose up -d
-for _ in $(seq 30); do compose logs | grep -q 'Array が見つかりません' && break; sleep 1; done
-compose logs --no-log-prefix | tee compose.log
-compose down -v
-grep -q 'Array が見つかりません' compose.log
-grep -q '^register' out/muse.log
-say "compose.yaml の制限のもとで Muse に登録し、音声機器を待つ"
-sudo rm -f out/muse.log
 
 # --- 呼びかけから返事まで。GitHub のカーネルには音声機能がないので、汎用カーネルの仮想マシンで動かす ---
 mkdir root && docker export "$(docker create "$image")" | sudo tar -x -C root
