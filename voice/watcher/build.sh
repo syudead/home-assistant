@@ -37,9 +37,14 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         parts.append([offset, Path(name).name])
         z.write(build / name, Path(name).name)
     z.writestr("parts.json", json.dumps(parts))
-    z.write(sdk / "LICENSE", "licenses/muse-gadget-sdk.txt")
-    for path in ("components/muse_wakeword/models/ATTRIBUTION.md", "components/muse/fonts/LICENSE-noto-cjk.txt",
-                 "licenses/montserrat-ofl.txt"):
-        z.write(sdk / "esp32" / path, "licenses/" + Path(path).name)
-print(parts)
+    # SDK と、取り込んでいる部品と、依存しているコンポーネントのライセンス
+    texts = {sdk / "LICENSE", sdk / "esp32/components/muse_wakeword/models/ATTRIBUTION.md"}
+    for top in ("esp32", "xplat"):
+        for p in (sdk / top).rglob("*"):
+            kind = p.name.upper().startswith(("LICENSE", "LICENCE", "NOTICE", "COPYING")) or p.parent.name == "licenses"
+            if kind and p.is_file() and p.suffix.lower() in ("", ".txt", ".md") and "build-voice" not in p.parts:
+                texts.add(p)
+    for p in sorted(texts):
+        z.write(p, Path("licenses") / p.relative_to(sdk))
+print(parts, len(texts), "licenses")
 P
