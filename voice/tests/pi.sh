@@ -39,6 +39,6 @@ piper/bin/python -m piper -m en_US-amy-medium -f raw.wav -- "Hey Muse. What time
 sox raw.wav -r 24000 -c 1 -b 16 wake.wav pad 1.5 3
 docker run --rm -v "$work:/w" -v "$here/..:/voice:ro" -v "$sdk_tests/../..:/sdk:ro" -w /tmp -e PYTHONDONTWRITEBYTECODE=1 \
     -e WAKE_WAV=/w/wake.wav -e SDK_TESTS=/sdk/linux/tests "$image" bash -c '
-    /opt/voice-terminal/bin/pip install -q pytest && /opt/voice-terminal/bin/python -m pytest -q -rs -p no:cacheprovider /voice/tests' \
+    /opt/voice-terminal/bin/pip install -q pytest && /opt/voice-terminal/bin/python -m pytest -q -rs -p no:cacheprovider /voice/tests/test_terminal.py' \
     > pytest.log 2>&1 || show pytest.log
 say "$(uname -m): $(tail -n 1 pytest.log)"

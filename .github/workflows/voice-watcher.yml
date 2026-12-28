@@ -27,8 +27,9 @@ jobs:
           git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD
       - name: ビルド
         run: |
+          docker pull -q "$IDF_IMAGE"
           docker run --rm -v "$PWD:/work" -w /work "$IDF_IMAGE" \
-            bash -c 'git config --global --add safe.directory "*" && voice/watcher/build.sh sdk out/watcher.zip' > build.log 2>&1 ||
+            bash -c 'git config --global --add safe.directory "*" && bash voice/watcher/build.sh sdk out/watcher.zip' > build.log 2>&1 ||
             { echo "::error title=build::$(tail -n 40 build.log | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
           echo "::notice title=build::$(tail -n 1 build.log) $(sha256sum out/watcher.zip | cut -d' ' -f1) $(stat -c %s out/watcher.zip)"
       - name: 模擬の ESP32-S3 への書き込み

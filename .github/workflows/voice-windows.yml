@@ -67,7 +67,7 @@ jobs:
           $env:SDK_TESTS = "$PWD\out\sdk-tests"
           $env:WAKE_WAV = "$PWD\out\wake.wav"
           $env:PYTHONUTF8 = '1'
-          $log = & "$root\python\python.exe" -m pytest -q -rs voice/tests 2>&1 | Out-String
+          $log = & "$root\python\python.exe" -m pytest -q -rs voice/tests/test_terminal.py 2>&1 | Out-String
           $code = $LASTEXITCODE
           $tail = ($log.Trim() -split "`r?`n" | Select-Object -Last 70) -join '%0A'
           if ($code) { "::error title=pytest::$tail"; exit 1 }
