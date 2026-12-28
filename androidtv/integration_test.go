@@ -392,7 +392,7 @@ func TestWatch(t *testing.T) {
 	if _, err := send(device.Command{URL: "https://youtu.be/abc?si=x&t=30"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := send(device.Command{Channel: "bs-10"}); err != nil {
+	if _, err := send(device.Command{Channel: "gr-10"}); err != nil {
 		t.Fatal(err)
 	}
 	volume := 23
@@ -402,7 +402,7 @@ func TestWatch(t *testing.T) {
 	if _, err := send(device.Command{Button: "key:22", Repeat: 2}); err != nil {
 		t.Fatal(err)
 	}
-	tv.wantGot("key 26/3", "open https://www.youtube.com/watch?t=30&v=abc", "key 238/3", "key 7/3",
+	tv.wantGot("key 26/3", "open https://www.youtube.com/watch?t=30&v=abc", "key 236/3", "key 7/3",
 		"key 25/3", "key 25/3", "key 25/3", "key 22/3", "key 22/3")
 
 	for _, cmd := range []device.Command{

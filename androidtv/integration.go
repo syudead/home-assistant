@@ -33,7 +33,7 @@ const appWait = 10 * time.Second
 // テストで縮めるため、定数にはしない。どちらも実機での調整はまだ。
 var (
 	bootWait = 5 * time.Second // 電源を入れてから、アプリや放送を切り替えられるまで
-	bandWait = 2 * time.Second // 地デジや BS に切り替わるまで
+	bandWait = 2 * time.Second // 地デジに切り替わるまで
 )
 
 // Integration は1台のテレビを共通 I/F につなぎます。
@@ -164,7 +164,7 @@ func (in *Integration) turnOn(ctx context.Context, s *session) error {
 	return nil
 }
 
-// tune は、放送の種類、チャンネルの番号の順にキーを押します。
+// tune は、地デジ、チャンネルの番号の順にキーを押します。
 func (in *Integration) tune(ctx context.Context, s *session, id string) error {
 	i := slices.IndexFunc(channels, func(c channel) bool { return c.ID == id })
 	if i < 0 {
@@ -173,7 +173,7 @@ func (in *Integration) tune(ctx context.Context, s *session, id string) error {
 	if err := in.turnOn(ctx, s); err != nil {
 		return err
 	}
-	if err := s.press(channels[i].band); err != nil {
+	if err := s.press(keyTerrestrial); err != nil {
 		return err
 	}
 	time.Sleep(bandWait)
