@@ -15,6 +15,8 @@ docker run -d --name pi --privileged --cgroupns=private --tmpfs /run --tmpfs /tm
 sleep 5
 docker exec pi bash -c '
     printf "FAKE_MUSE_DIR=/out\nPYTHONPATH=/fake:/sdk-tests\n" > /etc/default/voice-terminal
+    mkdir /etc/systemd/system/voice-terminal.service.d
+    printf "[Service]\nReadWritePaths=/out\n" > /etc/systemd/system/voice-terminal.service.d/test.conf   # 模擬の Muse の記録用
     printf "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"token_type\":\"device\",\"node_id\":\"gadget-abcdef\",\"access_token_saved_at\":%s}" $(date +%s) \
         > /var/lib/musegadget/pairing.json
     printf "mgst_%043d" 0 > /setup/token
