@@ -20,7 +20,7 @@ if ($PSVersionTable.PSVersion.Major -gt 5) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $root = "$env:LOCALAPPDATA\HomeAssistantVoice"
-$sdk = (Select-String -Path "$PSScriptRoot\Dockerfile" -Pattern '^ARG SDK=(\w+)').Matches[0].Groups[1].Value
+$sdk = (Select-String -Path "$PSScriptRoot\pi\install.sh" -Pattern '^sdk=(\w+)').Matches[0].Groups[1].Value
 
 # 中身を確かめてから使う
 function Get-Verified([string]$Url, [string]$Sha256) {

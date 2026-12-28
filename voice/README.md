@@ -2,30 +2,30 @@
 
 「Hey Muse」と呼ぶと Muse との通話が始まり、声で返事する端末です。家電は、Muse が[この家の MCP サーバー](../README.md#muse-から操作する)を呼んで動かします。
 
-USB の [reSpeaker XVF3800](https://wiki.seeedstudio.com/respeaker_xvf3800_introduction/) を QNAP につなぎ、[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) の Linux 版をコンテナで動かします。呼びかけの検出はコンテナの中だけで行い、検出するまで音声は外に送りません。
+USB の [reSpeaker XVF3800](https://wiki.seeedstudio.com/respeaker_xvf3800_introduction/) を Raspberry Pi につなぎ、[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) の Linux 版を動かします。呼びかけの検出は端末の中だけで行い、検出するまで音声は外に送りません。
 
-仮想の音声機器と模擬の Muse で試しています。実機ではまだ確かめていません。
+同じ arm64 の Debian と、仮想の音声機器、模擬の Muse で試しています。実機ではまだ確かめていません。
 
 ## 用意するもの
 
-- QNAP(x86-64)と reSpeaker XVF3800
+- Raspberry Pi 5(1GB で足りる)と、27W の電源、microSD カード。Pi 4 でも動く見込み
+- reSpeaker XVF3800 と、データ通信ができる USB-C ケーブル
 - スピーカー。reSpeaker には付いていないので、本体の 3.5 mm 端子か JST 端子につなぐ。別の機器から音を出すと、エコーを消せない
-- Bluetooth のある Windows PC。登録のときに1回だけ使う
 - Muse アプリと、[SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)
 
 ## 入れ方
 
-1. reSpeaker を QNAP の USB につなぐ
-2. SDK トークンを、PC のユーザー環境変数 `MUSE_SDK_TOKEN` に保存する
-3. PC で次を実行し、案内が出たらスマートフォンの Muse アプリで端末を追加する
+1. [Raspberry Pi Imager](https://www.raspberrypi.com/software/) で、microSD に Raspberry Pi OS Lite(64-bit)を書き込む。設定で、ホスト名を `voice` にし、ユーザー名とパスワード、Wi-Fi、SSH を設定する
+2. microSD を入れ、reSpeaker を USB につないで、電源を入れる
+3. SDK トークンを、PC のユーザー環境変数 `MUSE_SDK_TOKEN` に保存する
+4. Muse アプリの設定 > デバイス > 開発者モードで、「Allow community devices」をオンにする
+5. PC で次を実行し、案内が出たら Muse アプリで端末を追加する
 
 ```powershell
-.\voice\setup.ps1 -Nas <NASのIPアドレス>
+.\voice\pi\setup.ps1 -Pi <ユーザー名>@voice.local
 ```
 
-スクリプトは NAS の `/share/Container/home-assistant-voice` に設定を置き、登録し、待ち受けを始めます。`home-assistant` と同じく、NAS が1時間に1回だけ新しい版を確かめて入れ替えます。
-
-NAS に Bluetooth は要りません。PC は暗号化されたやり取りを中継するだけで、登録の情報は NAS にだけ残ります。
+登録には、Raspberry Pi の Bluetooth を使います。新しい版にするときも、同じものを実行します。自動では更新しません。
 
 ## 使い方
 
@@ -35,14 +35,16 @@ NAS に Bluetooth は要りません。PC は暗号化されたやり取りを�
 - 低い音が2つ鳴ったら、Muse につながらなかったので、呼び直す
 - 本体のミュートボタンを押すと、マイクの音が送られなくなる
 
-`/share/Container/home-assistant-voice/.env` の `VOICE_ARGS` で、待ち受けの引数を足せます。
+Raspberry Pi の `/etc/default/voice-terminal` に `VOICE_ARGS=--full-duplex` のように書くと、待ち受けの引数を足せます。書いたら `sudo systemctl restart voice-terminal` を実行します。
 
 | 引数 | 効果 |
 |---|---|
 | `--full-duplex` | 返事の途中でも話しかけられる。スピーカーを reSpeaker につないだときだけ使う |
 | `--wake-sensitivity high` | 呼びかけに気づきやすくなるが、誤検出も増える(`low` は逆) |
 
-SDK を標準の設定で動かすと、Muse がその機械でコマンドを実行できます。この端末ではそれを外してあり、Muse が NAS を操作することはできません。
+SDK を標準の設定で動かすと、Muse がその機械でコマンドを実行できます。この端末ではそれを外してあり、Muse が Raspberry Pi を操作することはできません。
+
+うまく動かないときは、Raspberry Pi で `journalctl -u voice-terminal` を見ます。Pi を再起動すると reSpeaker が音を取れなくなる[不具合の報告](https://forum.seeedstudio.com/t/respeaker-xvf3800-hangs-after-computer-reboot/294782)があるので、起動のたびに reSpeaker も再起動しています。
 
 ## Windows の PC で動かす
 
@@ -62,9 +64,12 @@ reSpeaker がなくても、PC のマイクとスピーカーで同じ端末を�
 
 ## テスト
 
-GitHub Actions([voice.yml](../.github/workflows/voice.yml))が、`voice/` を変えるたびに次を確かめ、main では `ghcr.io/syudead/home-assistant:voice` に公開します。
+GitHub Actions([voice.yml](../.github/workflows/voice.yml)、[voice-windows.yml](../.github/workflows/voice-windows.yml))が、`voice/` を変えるたびに次を確かめます。
 
+- arm64 の Debian に入れて、サービスとして動く
 - 合成音声の「Hey Muse」に反応し、日本語の普段の会話には反応しない
-- 呼びかけから、用件が Muse に届き、返事がスピーカーに出て、待ち受けに戻る
-- PC の Bluetooth を中継した登録と、期限の近いトークンの更新
-- 登録用の部品が Windows で組み立てられる
+- 呼びかけから、用件が Muse に届き、返事がスピーカーに出て、待ち受けに戻る(仮想の音声機器を使うので x86 で行う)
+- 期限の近いトークンの更新
+- Windows の PC での登録の中継と、呼びかけから返事まで
+
+Bluetooth での登録、reSpeaker の再起動、実際のマイクとスピーカーは、実機でしか確かめられません。

@@ -1,0 +1,33 @@
+[Unit]
+Description=「Hey Muse」で話せる音声端末
+Wants=network-online.target
+After=network-online.target sound.target
+
+[Service]
+User=voice-terminal
+SupplementaryGroups=audio
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# VOICE_ARGS など。書き方は voice/README.md を参照
+EnvironmentFile=-/etc/default/voice-terminal
+ExecStart=/opt/voice-terminal/bin/python /opt/voice-terminal/terminal.py run
+Restart=always
+RestartSec=5
+StateDirectory=musegadget
+StateDirectoryMode=0700
+
+# 音声機器と reSpeaker のほかには触れさせない
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+DeviceAllow=char-usb_device rw
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
