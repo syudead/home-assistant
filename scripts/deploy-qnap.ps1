@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$settings = foreach ($name in 'NATURE_REMO_TOKEN', 'ANDROIDTV_HOST', 'ANDROIDTV_NAME', 'ANDROIDTV_CREDENTIAL') {
+$settings = foreach ($name in 'NATURE_REMO_TOKEN', 'ANDROIDTV_HOST', 'ANDROIDTV_NAME', 'ANDROIDTV_CREDENTIAL', 'DIGA_HOST', 'DIGA_NAME') {
     $value = [Environment]::GetEnvironmentVariable($name, 'User')
     if ($value) { "$name=$($value.Trim())" }
 }

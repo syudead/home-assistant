@@ -11,6 +11,7 @@ import (
 
 	"github.com/syudead/home-assistant/androidtv"
 	"github.com/syudead/home-assistant/device"
+	"github.com/syudead/home-assistant/diga"
 	"github.com/syudead/home-assistant/remo"
 )
 
@@ -31,8 +32,13 @@ func FromEnv() (*device.Hub, error) {
 		hub.Add("androidtv", name, in)
 		found = true
 	}
+	if host := strings.TrimSpace(os.Getenv("DIGA_HOST")); host != "" {
+		name := cmp.Or(os.Getenv("DIGA_NAME"), "DIGA")
+		hub.Add("diga", name, diga.NewIntegration(name, host))
+		found = true
+	}
 	if !found {
-		return nil, errors.New("つなぐ機器の設定がありません。環境変数 NATURE_REMO_TOKEN か ANDROIDTV_HOST を設定してください")
+		return nil, errors.New("つなぐ機器の設定がありません。環境変数 NATURE_REMO_TOKEN、ANDROIDTV_HOST、DIGA_HOST のどれかを設定してください")
 	}
 	return hub, nil
 }

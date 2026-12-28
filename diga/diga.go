@@ -1,0 +1,124 @@
+// Package diga は Panasonic のレコーダー DIGA を、LAN のリモコン機能で操作します。
+// 仕様は公開されていないので、同じ方式のプレーヤーを扱う
+// https://pypi.org/project/panacotta/ と実機の応答による。
+package diga
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/syudead/home-assistant/device"
+)
+
+// 画面が一覧を待つ5秒より短くする。
+const timeout = 4 * time.Second
+
+// Integration は1台の DIGA を共通 I/F につなぎます。
+type Integration struct {
+	name string
+	url  string
+	http *http.Client
+}
+
+var _ device.Integration = (*Integration)(nil)
+
+func NewIntegration(name, host string) *Integration {
+	return &Integration{
+		name: name,
+		url:  "http://" + host + "/WAN/dvdr/dvdr_ctrl.cgi",
+		// DIGA は応答のたびに接続を切る。LAN の機器なので、プロキシは通さない。
+		http: &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}},
+	}
+}
+
+// Devices は、つながらなくても機器を返します。
+// 電源を切ると通信も止まる設定があり、故障とは区別できないためです。
+func (in *Integration) Devices(ctx context.Context) ([]device.Device, error) {
+	if err := in.call(ctx, "cCMD_PST"); err != nil {
+		log.Printf("%s の状態の問い合わせ: %v", in.name, err)
+	}
+	return []device.Device{in.device()}, nil
+}
+
+func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Command) (device.Device, error) {
+	if err := in.call(ctx, "cCMD_RC_"+cmd.Button); err != nil {
+		return d, err
+	}
+	return in.device(), nil
+}
+
+func (in *Integration) device() device.Device {
+	return device.Device{ID: "recorder", Name: in.name, Certainty: device.Unknown, Buttons: buttons}
+}
+
+// call は要求を1回だけ送ります。
+func (in *Integration) call(ctx context.Context, command string) error {
+	form := url.Values{command + ".x": {"100"}, command + ".y": {"100"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, in.url, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "MEI-LAN-REMOTE-CALL") // これがないと無視される
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := in.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("DIGA につながりません。電源と LAN を確かめてください: %w", err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("DIGA が要求を断りました (%s)", res.Status)
+	}
+	return parseResult(string(body))
+}
+
+// parseResult は、応答の1行目の「コード,"メッセージ",…」を調べます。コード 00 が成功です。
+func parseResult(body string) error {
+	line, _, _ := strings.Cut(body, "\r\n")
+	code, rest, _ := strings.Cut(line, ",")
+	if code == "00" {
+		return nil
+	}
+	if parts := strings.Split(rest, `"`); len(parts) > 2 && parts[1] != "" {
+		return errors.New("DIGA の応答: " + parts[1])
+	}
+	return fmt.Errorf("DIGA が操作を受け付けませんでした (%.20q)", line)
+}
+
+// ID は、要求の cCMD_RC_ に続く名前です。
+var buttons = []device.Button{
+	{ID: "POWER", Name: "電源", Role: device.RolePower},
+	{ID: "UP", Name: "上", Role: device.RoleUp},
+	{ID: "DOWN", Name: "下", Role: device.RoleDown},
+	{ID: "LEFT", Name: "左", Role: device.RoleLeft},
+	{ID: "RIGHT", Name: "右", Role: device.RoleRight},
+	{ID: "SELECT", Name: "決定", Role: device.RoleOK},
+	{ID: "MLTNAVI", Name: "ホーム"},
+	{ID: "RETURN", Name: "戻る"},
+	{ID: "PLAYBACK", Name: "再生"},
+	{ID: "PAUSE", Name: "一時停止"},
+	{ID: "STOP", Name: "停止"},
+	{ID: "SKIPREV", Name: "前へ"},
+	{ID: "SKIPFWD", Name: "次へ"},
+	{ID: "REV", Name: "早戻し"},
+	{ID: "CUE", Name: "早送り"},
+	{ID: "MNBACK", Name: "10秒戻し"},
+	{ID: "MNSKIP", Name: "30秒送り"},
+	{ID: "DSPSEL", Name: "画面表示", Group: "その他"},
+	{ID: "PUPMENU", Name: "サブメニュー", Group: "その他"},
+	{ID: "BLUE", Name: "青", Group: "その他"},
+	{ID: "RED", Name: "赤", Group: "その他"},
+	{ID: "GREEN", Name: "緑", Group: "その他"},
+	{ID: "YELLOW", Name: "黄", Group: "その他"},
+	{ID: "OP_CL", Name: "トレイ開閉", Group: "その他"},
+}

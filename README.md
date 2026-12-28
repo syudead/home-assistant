@@ -2,7 +2,7 @@
 
 家電を操作するソフトウェアです。Go で書いています。
 
-家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。[Muse](#muse-から操作する) などの AI エージェントからも、MCP で操作できます。今つなげるのは、[Nature Remo](https://developer.nature.global/) に登録した家電と、[Android TV](#android-tv-をつなぐ) です。
+家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。[Muse](#muse-から操作する) などの AI エージェントからも、MCP で操作できます。今つなげるのは、[Nature Remo](https://developer.nature.global/) に登録した家電、[Android TV](#android-tv-をつなぐ)、[DIGA](#diga-をつなぐ) です。
 
 ## 準備
 
@@ -100,6 +100,10 @@ Android TV と Google TV(AQUOS など)を、スマートフォンのリモコン
 - 状態が出ないときは、テレビが LAN から切れています。電源を切ると通信も止まる場合は、テレビの「クイック起動」を「入」にしてください。
 - チャンネルや入力切換のボタンは、テレビによっては反応しません。
 
+## DIGA をつなぐ
+
+Panasonic のレコーダー DIGA を、LAN のリモコン機能で操作します。環境変数 `DIGA_HOST` に DIGA の IP アドレスを設定します。`DIGA_NAME` で画面に出す名前を変えられます。仕様は公開されていないので、機種によって反応しないボタンがあります。
+
 ## コマンドライン
 
 ```
@@ -126,6 +130,7 @@ homectl pair-tv 192.168.0.20                Android TV に登録する
 - `device/` 共通の家電操作 I/F。機器を「できること」(電源、温度調整、明るさ、ボタン、測定値)の組み合わせで表す
 - `remo/` Nature Remo の API クライアントと、共通 I/F につなぐ連携部
 - `androidtv/` Android TV とのペアリングと、共通 I/F につなぐ連携部
+- `diga/` DIGA を共通 I/F につなぐ連携部
 - `integrations/` 使う連携部を環境変数から組み立てる
 - `web/` Web UI の画面と、画面が使う JSON API
 - `mcpserver/` AI エージェントが使う MCP サーバー。`web/` が `/mcp` で公開する
