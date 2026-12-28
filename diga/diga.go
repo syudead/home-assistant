@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,8 +16,7 @@ import (
 	"github.com/syudead/home-assistant/device"
 )
 
-// 画面が一覧を待つ5秒より短くする。
-const timeout = 4 * time.Second
+const timeout = 5 * time.Second
 
 // Integration は1台の DIGA を共通 I/F につなぎます。
 type Integration struct {
@@ -38,12 +36,9 @@ func NewIntegration(name, host string) *Integration {
 	}
 }
 
-// Devices は、つながらなくても機器を返します。
-// 電源を切ると通信も止まる設定があり、故障とは区別できないためです。
-func (in *Integration) Devices(ctx context.Context) ([]device.Device, error) {
-	if err := in.call(ctx, "cCMD_PST"); err != nil {
-		log.Printf("%s の状態の問い合わせ: %v", in.name, err)
-	}
+// Devices は DIGA に問い合わせません。状態の問い合わせ(cCMD_PST)はありますが、
+// 応答から電源の状態を読み取れず、待機中の DIGA を起動させるおそれがあるためです。
+func (in *Integration) Devices(context.Context) ([]device.Device, error) {
 	return []device.Device{in.device()}, nil
 }
 

@@ -36,7 +36,6 @@ func TestSend(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	want := []string{
-		"cCMD_PST.x=100&cCMD_PST.y=100",
 		"cCMD_RC_POWER.x=100&cCMD_RC_POWER.y=100",
 		"cCMD_RC_STOP.x=100&cCMD_RC_STOP.y=100",
 	}
