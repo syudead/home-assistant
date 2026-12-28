@@ -1,11 +1,11 @@
 #!/bin/sh
 # QNAP で home-assistant を入れるか、新しい版に更新する。deploy-qnap.ps1 が NAS に送り、管理者権限で実行する。
-# 使い方: sh deploy-qnap.sh <compose.yaml> <update-qnap.sh> <.env にするファイル>
+# 使い方: sh deploy-qnap.sh <compose.yaml> <update-qnap.sh> <トークンのファイル>
 set -eu
 PATH=$PATH:/sbin:/usr/sbin
 compose=$1
 update=$2
-env=$3
+token=$3
 
 cs=$(getcfg container-station Install_Path -f /etc/config/qpkg.conf || true)
 docker=$cs/bin/docker
@@ -22,7 +22,7 @@ echo "CPU: $(uname -m)"
 dir=/share/Container/home-assistant
 mkdir -p "$dir"
 cp "$compose" "$dir/compose.yaml"
-(umask 077 && cat "$env" > "$dir/.env")
+(umask 077 && printf 'NATURE_REMO_TOKEN=%s\n' "$(cat "$token")" > "$dir/.env")
 chmod 600 "$dir/.env"
 # cron が管理者権限で実行するので、ほかの利用者が書き換えられないようにする
 cp "$update" "$dir/update.sh"

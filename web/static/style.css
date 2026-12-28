@@ -43,7 +43,7 @@ header { display: flex; align-items: center; gap: 12px; }
 h1 { font-size: 1.25rem; margin-right: auto; }
 #updated { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 
-button, select {
+button, select, input:not([type="range"]) {
   min-height: 44px;
   padding: 6px 12px;
   border: 0;
@@ -132,6 +132,12 @@ details { border-top: 1px solid var(--line); padding-top: 4px; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--muted); }
 summary::after { content: "＋"; margin-left: auto; }
 details[open] summary::after { content: "−"; }
+
+#connections { margin-top: 24px; max-width: 480px; }
+#connections form { display: grid; gap: 10px; }
+#connections input { width: 100%; }
+#connection-list { list-style: none; margin: 0 0 12px; padding: 0; }
+#connection-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
 
 #toast {
   position: fixed;

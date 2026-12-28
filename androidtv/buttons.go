@@ -8,9 +8,11 @@ import (
 
 // キーの番号は Android の KeyEvent と同じです。
 // https://developer.android.com/reference/android/view/KeyEvent
-const keyPower = 26
-
-var volumeKeys = []int{24, 25, 164} // 上げる、下げる、消音
+const (
+	keyPower      = 26
+	keyVolumeUp   = 24
+	keyVolumeDown = 25
+)
 
 var apps = map[string]string{
 	"youtube":     "https://www.youtube.com",
@@ -25,8 +27,8 @@ var buttons = func() []device.Button {
 	out := []device.Button{
 		key(178, "入力切換", device.RoleInput, ""),
 		key(164, "消音", device.RoleMute, ""),
-		key(25, "音量を下げる", device.RoleVolumeDown, ""),
-		key(24, "音量を上げる", device.RoleVolumeUp, ""),
+		key(keyVolumeDown, "音量を下げる", device.RoleVolumeDown, ""),
+		key(keyVolumeUp, "音量を上げる", device.RoleVolumeUp, ""),
 		key(167, "前のチャンネル", device.RoleChannelDown, ""),
 		key(166, "次のチャンネル", device.RoleChannelUp, ""),
 		key(19, "上", device.RoleUp, ""),

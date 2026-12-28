@@ -1,5 +1,5 @@
 ﻿# Windows から QNAP に home-assistant を入れるか、新しい版に更新する。
-# トークンなどの設定はユーザー環境変数から読み、SSH で送る。画面や引数には出さない。
+# トークンはユーザー環境変数 NATURE_REMO_TOKEN から読み、SSH で送る。画面や引数には出さない。
 param(
     [Parameter(Mandatory)][string]$Nas,
     [string]$User,
@@ -7,11 +7,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$settings = foreach ($name in 'NATURE_REMO_TOKEN', 'ANDROIDTV_HOST', 'ANDROIDTV_NAME', 'ANDROIDTV_CREDENTIAL', 'DIGA_HOST', 'DIGA_NAME') {
-    $value = [Environment]::GetEnvironmentVariable($name, 'User')
-    if ($value) { "$name=$($value.Trim())" }
-}
-if (-not ($settings -like 'NATURE_REMO_TOKEN=*')) { throw 'ユーザー環境変数 NATURE_REMO_TOKEN がありません' }
+$token = [Environment]::GetEnvironmentVariable('NATURE_REMO_TOKEN', 'User')
+if (-not $token) { throw 'ユーザー環境変数 NATURE_REMO_TOKEN がありません' }
 if (-not $User) { $User = Read-Host 'NAS の管理者のユーザー名' }
 
 # 1回の接続で4つのファイルを送るため、区切り行を挟んで1本にまとめる
@@ -24,7 +21,7 @@ $payload = @(
     $mark
     [IO.File]::ReadAllText("$PSScriptRoot\update-qnap.sh")
     $mark
-    $settings
+    $token.Trim()
 ) -join "`n"
 
 $tmp = '/tmp/home-assistant-' + [guid]::NewGuid().ToString('N')

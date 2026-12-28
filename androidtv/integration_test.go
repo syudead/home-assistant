@@ -31,6 +31,7 @@ type fakeTV struct {
 	paired [][]byte // 登録した証明書
 	on     bool
 	volume int
+	stuck  bool // 音量キーを受け取っても変えない
 	got    []string
 	conns  []net.Conn
 	dials  int
@@ -38,6 +39,7 @@ type fakeTV struct {
 }
 
 func newFakeTV(t *testing.T) *fakeTV {
+	warmUp = 100 * time.Millisecond
 	credential, err := newCredential()
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +129,7 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 	sendVolume := func(v int) {
 		writeFrame(c, field(50, append(field(6, 100), field(7, v)...)))
 	}
+	var started time.Time
 	r := bufio.NewReader(c)
 	writeFrame(c, field(1, field(1, 0x26f)))
 	for {
@@ -138,6 +141,7 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 		case m.bytes[1] != nil:
 			writeFrame(c, field(2, []byte{}))
 		case m.bytes[2] != nil:
+			started = time.Now()
 			start(on)
 			sendVolume(tv.volume)
 			writeFrame(c, field(8, field(1, 42)))
@@ -145,6 +149,9 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 			pong, _ := parse(m.bytes[9])
 			tv.pongs <- pong.ints[1]
 		case m.bytes[10] != nil:
+			if time.Since(started) < warmUp/2 { // AQUOS と同じように、つないだ直後のキーは無視する
+				continue
+			}
 			k, _ := parse(m.bytes[10])
 			tv.record(fmt.Sprintf("key %d/%d", k.ints[1], k.ints[2]))
 			tv.mu.Lock()
@@ -153,8 +160,10 @@ func (tv *fakeTV) serveRemote(c *tls.Conn) {
 				tv.on = !tv.on
 				start(tv.on)
 			case 24:
-				tv.volume++
-				sendVolume(tv.volume)
+				if !tv.stuck {
+					tv.volume++
+					sendVolume(tv.volume)
+				}
 			}
 			tv.mu.Unlock()
 		case m.bytes[90] != nil:
@@ -352,6 +361,15 @@ func TestCloseWaitsForKey(t *testing.T) {
 	hub.Close()
 	if d := time.Since(start); d < settle/2 {
 		t.Errorf("%v で閉じた", d)
+	}
+	tv.wantGot("key 24/3")
+}
+
+func TestVolumeDidNotChange(t *testing.T) {
+	tv, hub := setup(t)
+	tv.stuck = true
+	if _, err := hub.Send(t.Context(), "androidtv:tv", device.Command{Button: "key:24"}); err == nil {
+		t.Error("音量が変わらないのに成功になった")
 	}
 	tv.wantGot("key 24/3")
 }

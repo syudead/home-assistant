@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/syudead/home-assistant/device"
+	"github.com/syudead/home-assistant/integrations"
 	"github.com/syudead/home-assistant/mcpserver"
 )
 
@@ -27,13 +28,14 @@ const stateWait = 5 * time.Second
 
 // Server は機器の状態を Hub に任せ、開いている画面すべてで共有します。
 type Server struct {
-	hub      *device.Hub
-	hostname string
+	hub         *device.Hub
+	connections *integrations.Connections
+	hostname    string
 }
 
 // New の hostname には、このPCに名前でアクセスするときのホスト名を渡します。
-func New(hub *device.Hub, hostname string) *Server {
-	return &Server{hub: hub, hostname: strings.ToLower(hostname)}
+func New(hub *device.Hub, connections *integrations.Connections, hostname string) *Server {
+	return &Server{hub: hub, connections: connections, hostname: strings.ToLower(hostname)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -45,6 +47,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/state", s.getState)
 	mux.HandleFunc("POST /api/send", s.postSend)
+	mux.HandleFunc("GET /api/connections", s.getConnections)
+	mux.HandleFunc("POST /api/connections", s.postConnection)
+	mux.HandleFunc("POST /api/connections/pair", s.postPair)
+	mux.HandleFunc("POST /api/connections/remove", s.postRemove)
 	agent := mcpserver.Handler(s.hub)
 	for _, method := range []string{"GET", "POST", "DELETE"} { // GET と DELETE には 405 を返す
 		mux.Handle(method+" /mcp", agent)
@@ -123,10 +129,51 @@ func (s *Server) postSend(w http.ResponseWriter, r *http.Request) {
 	}
 	// 途中で画面を閉じられても、送信は最後まで行う。
 	d, err := s.hub.Send(context.WithoutCancel(r.Context()), req.ID, req.Command)
+	writeResult(w, d, err)
+}
+
+// ---- LAN の機器の登録。認証情報は受け取るだけで、応答には含めない ----
+
+func (s *Server) getConnections(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.connections.List())
+}
+
+// postConnection の応答に pairing があれば、機器の画面に出たコードを postPair に送ると登録が終わる。
+func (s *Server) postConnection(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Type       string `json:"type"`
+		Name       string `json:"name"`
+		Host       string `json:"host"`
+		Credential string `json:"credential"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	pairing, err := s.connections.Add(r.Context(), integrations.Connection{Type: req.Type, Name: req.Name, Host: req.Host}, req.Credential)
+	writeResult(w, map[string]string{"pairing": pairing}, err)
+}
+
+func (s *Server) postPair(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Pairing, Code string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	writeResult(w, struct{}{}, s.connections.Finish(r.Context(), req.Pairing, req.Code))
+}
+
+func (s *Server) postRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct{ ID string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	writeResult(w, struct{}{}, s.connections.Remove(req.ID))
+}
+
+func writeResult(w http.ResponseWriter, v any, err error) {
 	var invalid *device.InvalidError
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, d)
+		writeJSON(w, http.StatusOK, v)
 	case errors.Is(err, device.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
 	case errors.As(err, &invalid):
@@ -137,7 +184,7 @@ func (s *Server) postSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("リクエストを解釈できません: %w", err))

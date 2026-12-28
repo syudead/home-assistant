@@ -17,7 +17,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8123", "待ち受けるアドレス。認証はないので、外部に公開しないこと")
 	flag.Parse()
 
-	hub, err := integrations.FromEnv()
+	hub, connections, err := integrations.Open()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func main() {
 	}
 	log.Printf("http://%s で起動しました", ln.Addr())
 	srv := &http.Server{
-		Handler:           web.New(hub, hostname).Handler(),
+		Handler:           web.New(hub, connections, hostname).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Fatal(srv.Serve(ln))

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +21,8 @@ const remotePort = "6466"
 // 電源を操作したあと、テレビから新しい状態が届くのを待つ時間。
 const powerWait = 5 * time.Second
 
-// 音量を操作したあと、新しい音量が届くのを待つ時間。上限などで変わらないこともある。
-const volumeWait = 700 * time.Millisecond
+// 音量を操作したあと、新しい音量が届くのを待つ時間。普段は0.05秒ほどだが、2秒を超えたことがある。
+const volumeWait = 3 * time.Second
 
 // Integration は1台のテレビを共通 I/F につなぎます。
 type Integration struct {
@@ -54,6 +53,12 @@ func (in *Integration) Devices(ctx context.Context) ([]device.Device, error) {
 		log.Printf("%s につながりません: %v", in.name, err)
 		return []device.Device{in.device(false, device.Unknown)}, nil
 	}
+	// 音量は、つないだすぐあとに届く。知らせないテレビもあるので、長くは待たない。
+	if on, _ := s.state(); on && s.currentVolume() == (volume{}) {
+		ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		s.wait(ctx, func() bool { return s.volume != volume{} })
+	}
 	return []device.Device{in.current(s)}, nil
 }
 
@@ -74,12 +79,10 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 	} else {
 		var key int
 		if key, err = strconv.Atoi(value); err == nil {
-			before := s.currentVolume()
-			err = s.press(key)
-			if err == nil && before != (volume{}) && slices.Contains(volumeKeys, key) {
-				ctx, cancel := context.WithTimeout(ctx, volumeWait)
-				defer cancel()
-				s.wait(ctx, func() bool { return s.volume != before })
+			if key == keyVolumeUp || key == keyVolumeDown {
+				err = in.changeVolume(ctx, s, key)
+			} else {
+				err = s.press(key)
 			}
 		}
 	}
@@ -87,6 +90,24 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 		return d, err
 	}
 	return in.current(s), nil
+}
+
+// changeVolume は、テレビが知らせる音量で、効いたことを確かめます。
+func (in *Integration) changeVolume(ctx context.Context, s *session, key int) error {
+	before := s.currentVolume()
+	if err := s.press(key); err != nil {
+		return err
+	}
+	atLimit := key == keyVolumeUp && before.level >= before.max || key == keyVolumeDown && before.level == 0
+	if before == (volume{}) || atLimit {
+		return nil // 音量を知らせないテレビと、もう変わらないときは確かめられない
+	}
+	ctx, cancel := context.WithTimeout(ctx, volumeWait)
+	defer cancel()
+	if err := s.wait(ctx, func() bool { return s.volume != before }); err != nil {
+		return errors.New("キーは送りましたが、テレビの音量が変わったことを確かめられませんでした")
+	}
+	return nil
 }
 
 // setPower は、今と違うときだけ電源キーを押します。電源キーは押すたびに切り替わるためです。
@@ -118,6 +139,15 @@ func (in *Integration) session(ctx context.Context) (*session, error) {
 	}
 	in.s = s
 	return s, nil
+}
+
+// Check は、テレビにつながり、登録が有効なことを確かめます。
+func (in *Integration) Check(ctx context.Context) error {
+	_, err := in.session(ctx)
+	if err != nil && !errors.Is(err, errUnpaired) {
+		return fmt.Errorf("テレビにつながりません: %w", err)
+	}
+	return err
 }
 
 // Close は、送ったキーをテレビが処理するのを待ってから接続を閉じます。

@@ -2,7 +2,7 @@
 
 家電を操作するソフトウェアです。Go で書いています。
 
-家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。[Muse](#muse-から操作する) などの AI エージェントからも、MCP で操作できます。今つなげるのは、[Nature Remo](https://developer.nature.global/) に登録した家電、[Android TV](#android-tv-をつなぐ)、[DIGA](#diga-をつなぐ) です。
+家の機器を、メーカーによらず同じブラウザの画面(Web UI)かコマンドラインから操作できます。[Muse](#muse-から操作する) などの AI エージェントからも、MCP で操作できます。今つなげるのは、[Nature Remo](https://developer.nature.global/) に登録した家電、LAN の [Android TV と DIGA](#android-tv-と-diga-をつなぐ) です。
 
 ## 準備
 
@@ -49,7 +49,7 @@ Windows からは、上の手順の代わりに次のスクリプトでも入れ
 
 設定とトークンは NAS の `/share/Container/home-assistant` に置かれます。
 
-このスクリプトは自動更新も登録します。NAS が1時間に1回、新しいイメージの有無を確かめ、変わったときだけダウンロードして入れ替えます。失敗しても次の回まで再試行しません。main に入った変更は、確認なしで NAS に反映されます。スクリプトをもう一度実行するのは、`compose.yaml` か環境変数の設定を変えたときだけです。自動更新を止めるには、NAS の `/etc/config/crontab` から `home-assistant/update.sh` の行を消し、`crontab /etc/config/crontab && /etc/init.d/crond.sh restart` を実行します。
+このスクリプトは自動更新も登録します。NAS が1時間に1回、新しいイメージの有無を確かめ、変わったときだけダウンロードして入れ替えます。失敗しても次の回まで再試行しません。main に入った変更は、確認なしで NAS に反映されます。スクリプトをもう一度実行するのは、`compose.yaml` かトークンを変えたときだけです。自動更新を止めるには、NAS の `/etc/config/crontab` から `home-assistant/update.sh` の行を消し、`crontab /etc/config/crontab && /etc/init.d/crond.sh restart` を実行します。
 
 コマンドで動かすなら、`compose.yaml` と同じフォルダの `.env` に `NATURE_REMO_TOKEN=…` を書いて `docker compose up -d` を実行します。新しい版にするには `docker compose pull && docker compose up -d` です。
 
@@ -83,26 +83,20 @@ Tailscale 経由で、自宅の家電を操作できるようにして。
 
 MCP のツールは、機器の一覧と状態を返す `list_devices` と、操作を送る `control_device` の2つです。Streamable HTTP に対応した他の MCP クライアントからも使えます。**認証はない**ので、このポートに届く人は誰でも操作できます。
 
-## Android TV をつなぐ
+## Android TV と DIGA をつなぐ
 
-Android TV と Google TV(AQUOS など)を、スマートフォンのリモコンアプリと同じ通信で LAN から操作します。赤外線と違い、電源が入っているかも分かります。
+LAN につながったテレビとレコーダーを、赤外線を使わずに操作します。
 
-1. テレビの電源を入れ、IP アドレスを調べる。変わるとつながらなくなるので、ルーターの設定で固定しておく
-2. 同じ LAN の PC で `homectl pair-tv <IPアドレス>` を実行し、テレビの画面に出る6桁のコードを入力する
-3. 次の環境変数を設定する。QNAP に入れるスクリプトは、PC のユーザー環境変数から読んで NAS に送る
+1. 機器の電源を入れ、IP アドレスを調べる。変わるとつながらなくなるので、ルーターの設定で固定しておく
+2. Web UI のいちばん下の「LAN の機器の登録」で、種類、名前、IP アドレスを入力する
+3. テレビなら、画面に出る6桁のコードを入力する
 
-| 環境変数 | 値 |
-|---|---|
-| `ANDROIDTV_HOST` | テレビの IP アドレス |
-| `ANDROIDTV_CREDENTIAL` | `pair-tv` が最後に出す長い1行。これがあればテレビを操作できるので、共有しないこと |
-| `ANDROIDTV_NAME` | 画面に出す名前。省略すると「Android TV」 |
+登録すると、再起動しなくても一覧に出ます。登録はサーバーの中に保存し、更新しても残ります(コンテナを削除すると消えます)。設定ファイルや NAS を触る必要はありません。テレビを操作するための鍵は、画面にも API にも出しません。
 
-- 状態が出ないときは、テレビが LAN から切れています。電源を切ると通信も止まる場合は、テレビの「クイック起動」を「入」にしてください。
-- チャンネルや入力切換のボタンは、テレビによっては反応しません。
+- **Android TV、Google TV**(AQUOS など): スマートフォンのリモコンアプリと同じ通信を使います。電源の状態と音量も分かります。状態が出ないときは、テレビが LAN から切れています。電源を切ると通信も止まる場合は、テレビの「クイック起動」を「入」にしてください。チャンネルや入力切換のボタンは、テレビによっては反応しません。
+- **DIGA**: Panasonic のレコーダーの LAN のリモコン機能を使います。仕様は公開されていないので、機種によって反応しないボタンがあります。電源が入っているかは分かりません。
 
-## DIGA をつなぐ
-
-Panasonic のレコーダー DIGA を、LAN のリモコン機能で操作します。環境変数 `DIGA_HOST` に DIGA の IP アドレスを設定します。`DIGA_NAME` で画面に出す名前を変えられます。仕様は公開されていないので、機種によって反応しないボタンがあります。電源が入っているかは分かりません。
+保存先は環境変数 `HOME_ASSISTANT_DATA` のフォルダです。Docker では `/data`、省略すると利用者の設定フォルダになります。
 
 ## コマンドライン
 
@@ -113,7 +107,6 @@ homectl climate エアコン -mode heat -temp 22
 homectl power エアコン off
 homectl brightness ランプ 40
 homectl press テレビ 電源
-homectl pair-tv 192.168.0.20                Android TV に登録する
 ```
 
 機器、ボタン、設定の値は、`list` に出る名前か ID で指定します。
@@ -131,7 +124,7 @@ homectl pair-tv 192.168.0.20                Android TV に登録する
 - `remo/` Nature Remo の API クライアントと、共通 I/F につなぐ連携部
 - `androidtv/` Android TV とのペアリングと、共通 I/F につなぐ連携部
 - `diga/` DIGA を共通 I/F につなぐ連携部
-- `integrations/` 使う連携部を環境変数から組み立てる
+- `integrations/` 使う連携部を環境変数と、画面から登録した機器から組み立てる
 - `web/` Web UI の画面と、画面が使う JSON API
 - `mcpserver/` AI エージェントが使う MCP サーバー。`web/` が `/mcp` で公開する
 - `cmd/home-assistant/` Web UI を起動するサーバー

@@ -399,6 +399,81 @@ function layoutButtons(d, buttons) {
   ].filter(Boolean);
 }
 
+// ---- LAN の機器の登録 ----
+
+let pairing; // コードの入力を待っている登録
+
+async function loadConnections() {
+  try {
+    const list = await api("api/connections");
+    $("connection-list").replaceChildren(...list.map((c) => el("li", {},
+      el("span", {}, `${c.name}(${c.host})`),
+      el("button", { type: "button", "aria-label": `${c.name} の登録を削除`, onclick: () => removeConnection(c) }, "削除"))));
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function removeConnection(c) {
+  if (!confirm(`${c.name} の登録を削除しますか?`)) return;
+  try {
+    await api("api/connections/remove", { id: c.id });
+  } catch (err) {
+    toast(err.message, true);
+  }
+  loadConnections();
+  load();
+}
+
+function showPairing(id) {
+  pairing = id;
+  $("add").hidden = Boolean(id);
+  $("pair").hidden = !id;
+  if (id) $("pair").elements.code.focus();
+}
+
+// submit は、送信中のボタンを無効にして request を呼ぶ。成功したら true を返す。
+async function submit(form, request) {
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    await request(Object.fromEntries(new FormData(form)));
+    return true;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function connected() {
+  $("add").reset();
+  $("pair").reset();
+  showPairing();
+  toast("登録しました");
+  loadConnections();
+  load();
+}
+
+$("add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  let id;
+  if (!await submit(e.target, async (fields) => { id = (await api("api/connections", fields)).pairing; })) return;
+  if (id) showPairing(id);
+  else connected();
+});
+$("pair").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (await submit(e.target, ({ code }) => api("api/connections/pair", { pairing, code }))) connected();
+  else {
+    // コードは1回しか使えないので、最初からやり直す。
+    e.target.reset();
+    showPairing();
+  }
+});
+$("connections").addEventListener("toggle", (e) => e.target.open && loadConnections());
+
 $("refresh").addEventListener("click", () => load(true));
 document.addEventListener("visibilitychange", () => document.hidden || load());
 setInterval(() => document.hidden || load(), POLL_MS);

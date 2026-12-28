@@ -10,6 +10,7 @@ import (
 
 	"github.com/syudead/home-assistant/device"
 	"github.com/syudead/home-assistant/device/devicetest"
+	"github.com/syudead/home-assistant/integrations"
 )
 
 type fixture struct {
@@ -21,7 +22,7 @@ func setup(*testing.T) *fixture {
 	f := &fixture{fake: devicetest.New()}
 	hub := device.NewHub()
 	hub.Add("fake", "模擬", f.fake)
-	f.h = New(hub, "MyPC").Handler()
+	f.h = New(hub, nil, "MyPC").Handler()
 	return f
 }
 
@@ -119,5 +120,29 @@ func TestRejectsOtherSites(t *testing.T) {
 				t.Errorf("code = %d, posts = %v", code, f.fake.Sends)
 			}
 		})
+	}
+}
+
+func TestConnections(t *testing.T) {
+	t.Setenv("HOME_ASSISTANT_DATA", t.TempDir())
+	t.Setenv("NATURE_REMO_TOKEN", "")
+	hub, connections, err := integrations.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{h: New(hub, connections, "MyPC").Handler()}
+	if code, body := f.do("GET", "/api/connections", ""); code != 200 || strings.TrimSpace(body) != "[]" {
+		t.Errorf("一覧: %d %s", code, body)
+	}
+	for path, body := range map[string]string{
+		"/api/connections":      `{"type":"diga","name":"DIGA","host":"8.8.8.8"}`,
+		"/api/connections/pair": `{"pairing":"none","code":"123456"}`,
+	} {
+		if code, res := f.do("POST", path, body); code != 400 {
+			t.Errorf("%s: %d %s", path, code, res)
+		}
+	}
+	if code, _ := f.do("POST", "/api/connections/remove", `{"id":"none"}`); code != 404 {
+		t.Errorf("ない登録の削除: %d", code)
 	}
 }

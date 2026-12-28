@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -14,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/syudead/home-assistant/androidtv"
 	"github.com/syudead/home-assistant/device"
 	"github.com/syudead/home-assistant/integrations"
 )
@@ -26,7 +24,6 @@ const usage = `使い方:
       -mode heat  -temp 22  -fan auto  -dir auto  -dirh auto
   homectl brightness <機器> <0-100>     明るさを変える
   homectl press      <機器> <ボタン>    ボタンを押す
-  homectl pair-tv    <IPアドレス>       Android TV に登録し、ANDROIDTV_CREDENTIAL の値を表示
 
 <機器>、<ボタン>、設定の値は、list に出る名前か ID で指定します。
 `
@@ -40,14 +37,7 @@ func main() {
 		fmt.Print(usage)
 		return
 	}
-	if args[0] == "pair-tv" {
-		if err := pairTV(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "エラー:", err)
-			os.Exit(1)
-		}
-		return
-	}
-	hub, err := integrations.FromEnv()
+	hub, _, err := integrations.Open()
 	if err == nil {
 		err = run(ctx, hub, args, os.Stdout)
 		hub.Close()
@@ -92,27 +82,6 @@ func run(ctx context.Context, hub *device.Hub, args []string, w io.Writer) error
 		fmt.Fprintf(w, "。%s", s)
 	}
 	fmt.Fprintln(w)
-	return nil
-}
-
-// pairTV は認証情報だけを w に出すので、そのままファイルや変数に受け取れます。
-func pairTV(ctx context.Context, args []string, r io.Reader, w, prompt io.Writer) error {
-	if len(args) != 1 {
-		return errors.New("テレビの IP アドレスを指定してください")
-	}
-	credential, err := androidtv.Pair(ctx, args[0], func() (string, error) {
-		fmt.Fprint(prompt, "テレビの画面に出た6桁のコード: ")
-		code, err := bufio.NewReader(r).ReadString('\n')
-		if err == io.EOF && code != "" {
-			err = nil
-		}
-		return code, err
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(prompt, "登録しました")
-	fmt.Fprintln(w, credential)
 	return nil
 }
 

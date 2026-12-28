@@ -8,12 +8,6 @@ services:
     hostname: home-assistant
     environment:
       NATURE_REMO_TOKEN: ${NATURE_REMO_TOKEN:?Nature Remo のトークンを設定してください}
-      # テレビと DIGA は、IP アドレスを設定したときだけつなぐ
-      ANDROIDTV_HOST: ${ANDROIDTV_HOST:-}
-      ANDROIDTV_NAME: ${ANDROIDTV_NAME:-}
-      ANDROIDTV_CREDENTIAL: ${ANDROIDTV_CREDENTIAL:-}
-      DIGA_HOST: ${DIGA_HOST:-}
-      DIGA_NAME: ${DIGA_NAME:-}
     ports:
       - "8123:8123"
     restart: unless-stopped

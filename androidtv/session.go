@@ -18,6 +18,10 @@ const idleTimeout = 16 * time.Second
 // 使う機能の組み合わせ: ping、キー、電源、音量、アプリを開く
 const features = 1<<0 | 1<<1 | 1<<5 | 1<<6 | 1<<9
 
+// つないだ直後のキーを、AQUOS は無視する。0秒では効かず、1.5秒では効くことを実機で確かめた。
+// テストで縮めるため、定数にはしない。
+var warmUp = 1500 * time.Millisecond
+
 var errUnpaired = errors.New("テレビに登録されていません。もう一度ペアリングしてください")
 
 // session はリモコンの接続です。キーを押すたびにつなぎ直すと遅いので、つないだままにします。
@@ -25,6 +29,7 @@ type session struct {
 	conn    *tls.Conn
 	writeMu sync.Mutex
 	wroteAt time.Time // 最後に送った時刻。writeMu で守る
+	readyAt time.Time // キーを受け付けるようになる時刻
 
 	mu      sync.Mutex
 	on      bool
@@ -36,9 +41,9 @@ type session struct {
 
 // volume はテレビが知らせてきた音量です。at がゼロ値なら、まだ受け取っていません。
 type volume struct {
-	level int
-	muted bool
-	at    time.Time
+	level, max int
+	muted      bool
+	at         time.Time
 }
 
 // connect は、テレビが操作を受け付ける状態になるまで待ちます。
@@ -55,6 +60,7 @@ func connect(ctx context.Context, addr string, cert tls.Certificate) (*session, 
 		conn.Close()
 		return nil, err
 	}
+	s.readyAt = time.Now().Add(warmUp)
 	return s, nil
 }
 
@@ -110,7 +116,7 @@ func (s *session) handle(msg message) error {
 		if err != nil {
 			return err
 		}
-		s.update(func() { s.volume = volume{int(v.ints[7]), v.ints[8] != 0, time.Now()} })
+		s.update(func() { s.volume = volume{int(v.ints[7]), int(v.ints[6]), v.ints[8] != 0, time.Now()} })
 	}
 	return nil
 }
@@ -156,11 +162,15 @@ func (s *session) currentVolume() volume {
 }
 
 func (s *session) press(key int) error {
+	time.Sleep(time.Until(s.readyAt))
 	const short = 3
 	return s.write(field(10, append(field(1, key), field(2, short)...)))
 }
 
-func (s *session) open(link string) error { return s.write(field(90, field(1, link))) }
+func (s *session) open(link string) error {
+	time.Sleep(time.Until(s.readyAt))
+	return s.write(field(90, field(1, link)))
+}
 
 // 送った直後に接続を閉じると、テレビがそのキーを処理せずに捨てるおそれがある。
 const settle = time.Second

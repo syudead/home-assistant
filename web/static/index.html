@@ -18,6 +18,25 @@
 <main>
   <section id="sensors" aria-label="部屋の状態"></section>
   <section id="devices" aria-label="機器"><p class="empty">読み込んでいます…</p></section>
+  <details id="connections">
+    <summary>LAN の機器の登録</summary>
+    <ul id="connection-list"></ul>
+    <form id="add">
+      <label class="field"><span>種類</span>
+        <select name="type">
+          <option value="androidtv">Android TV(AQUOS など)</option>
+          <option value="diga">DIGA</option>
+        </select></label>
+      <label class="field"><span>名前</span><input name="name" required maxlength="30" autocomplete="off"></label>
+      <label class="field"><span>IPアドレス</span><input name="host" required placeholder="192.168.0.10" inputmode="decimal" autocomplete="off"></label>
+      <button class="primary">登録</button>
+    </form>
+    <form id="pair" hidden>
+      <p>テレビの画面に出た6桁のコードを入力してください。</p>
+      <label class="field"><span>コード</span><input name="code" required minlength="6" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+      <button class="primary">登録を終える</button>
+    </form>
+  </details>
 </main>
 <div id="toast" role="status"></div>
 <script src="app.js" type="module"></script>

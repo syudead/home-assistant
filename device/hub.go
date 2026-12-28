@@ -23,28 +23,56 @@ const (
 // Hub は連携部を束ね、すべての機器を1つの一覧として扱えるようにします。
 // 状態は連携部ごとに持つので、1つが止まっても他の機器は操作できます。
 type Hub struct {
-	Now     func() time.Time
-	sources []*source
+	Now func() time.Time
+
+	mu      sync.RWMutex
+	sources []*source // 使っている途中で変わるので、中身は書き換えずに差し替える
 }
 
 func NewHub() *Hub { return &Hub{Now: time.Now} }
 
 // Add は連携部を加えます。key は機器の ID の前に付くので、変えないでください。
-// name はエラーを知らせるときの名前です。Hub を使い始める前に呼びます。
+// name はエラーを知らせるときの名前です。
 func (h *Hub) Add(key, name string, in Integration) {
-	h.sources = append(h.sources, &source{key: key, name: name, in: in})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sources = append(slices.Clone(h.sources), &source{key: key, name: name, in: in})
+}
+
+// Remove は連携部を外し、接続を閉じます。
+func (h *Hub) Remove(key string) {
+	h.mu.Lock()
+	i := slices.IndexFunc(h.sources, func(s *source) bool { return s.key == key })
+	if i < 0 {
+		h.mu.Unlock()
+		return
+	}
+	s := h.sources[i]
+	h.sources = slices.Delete(slices.Clone(h.sources), i, i+1)
+	h.mu.Unlock()
+	s.close()
+}
+
+func (h *Hub) list() []*source {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.sources
 }
 
 // Close は、io.Closer を実装した連携部の接続を閉じます。すぐに終わるプログラムが、
 // 送った操作を相手が処理するまで待つために、最後に呼びます。
 func (h *Hub) Close() {
-	for _, s := range h.sources {
-		if c, ok := s.in.(io.Closer); ok {
-			s.op.Lock()
-			if err := c.Close(); err != nil {
-				log.Printf("%s の接続を閉じられません: %v", s.name, err)
-			}
-			s.op.Unlock()
+	for _, s := range h.list() {
+		s.close()
+	}
+}
+
+func (s *source) close() {
+	if c, ok := s.in.(io.Closer); ok {
+		s.op.Lock()
+		defer s.op.Unlock()
+		if err := c.Close(); err != nil {
+			log.Printf("%s の接続を閉じられません: %v", s.name, err)
 		}
 	}
 }
@@ -92,8 +120,9 @@ func (h *Hub) State(ctx context.Context, refresh bool) State {
 	if refresh {
 		maxAge = minInterval
 	}
-	results := make([]chan error, len(h.sources))
-	for i, s := range h.sources {
+	sources := h.list()
+	results := make([]chan error, len(sources))
+	for i, s := range sources {
 		results[i] = make(chan error, 1)
 		go func() {
 			if s.isFresh(h.Now(), maxAge) {
@@ -107,7 +136,7 @@ func (h *Hub) State(ctx context.Context, refresh bool) State {
 	}
 
 	var out State
-	for i, s := range h.sources {
+	for i, s := range sources {
 		var err error
 		select {
 		case err = <-results[i]:
@@ -136,11 +165,12 @@ func (h *Hub) State(ctx context.Context, refresh bool) State {
 // Send は機器に操作を1回だけ送り、送ったあとの状態を返します。
 func (h *Hub) Send(ctx context.Context, id string, cmd Command) (Device, error) {
 	key, local, _ := strings.Cut(id, ":")
-	i := slices.IndexFunc(h.sources, func(s *source) bool { return s.key == key })
+	sources := h.list()
+	i := slices.IndexFunc(sources, func(s *source) bool { return s.key == key })
 	if i < 0 {
 		return Device{}, ErrNotFound
 	}
-	s := h.sources[i]
+	s := sources[i]
 	s.op.Lock()
 	defer s.op.Unlock()
 

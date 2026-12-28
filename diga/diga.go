@@ -49,6 +49,16 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 	return in.device(), nil
 }
 
+// Check は、状態を問い合わせて DIGA につながることを確かめます。待機中の DIGA は起動することがあります。
+func (in *Integration) Check(ctx context.Context) error {
+	err := in.call(ctx, "cCMD_PST")
+	var refused refusedError
+	if errors.As(err, &refused) { // 起動中などで断られても、DIGA であることは分かる
+		return nil
+	}
+	return err
+}
+
 func (in *Integration) device() device.Device {
 	return device.Device{ID: "recorder", Name: in.name, Certainty: device.Unknown, Buttons: buttons}
 }
@@ -77,6 +87,11 @@ func (in *Integration) call(ctx context.Context, command string) error {
 	return parseResult(string(body))
 }
 
+// refusedError は、DIGA が操作を断ったときのメッセージです。
+type refusedError string
+
+func (e refusedError) Error() string { return "DIGA の応答: " + string(e) }
+
 // parseResult は、応答の1行目の「コード,"メッセージ",…」を調べます。コード 00 が成功です。
 func parseResult(body string) error {
 	line, _, _ := strings.Cut(body, "\r\n")
@@ -85,7 +100,7 @@ func parseResult(body string) error {
 		return nil
 	}
 	if parts := strings.Split(rest, `"`); len(parts) > 2 && parts[1] != "" {
-		return errors.New("DIGA の応答: " + parts[1])
+		return refusedError(parts[1])
 	}
 	return fmt.Errorf("DIGA が操作を受け付けませんでした (%.20q)", line)
 }
