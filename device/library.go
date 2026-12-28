@@ -84,6 +84,27 @@ func (h *Hub) Reservations(ctx context.Context, id string) ([]Reservation, error
 	})
 }
 
+// Player は、再生中のものを読み取れる機器の連携部が実装します。
+type Player interface {
+	// Playback は今の再生の状態を返します。機器の状態は変えません。
+	Playback(ctx context.Context, d Device) (Playback, error)
+}
+
+// Playback は再生の状態です。
+type Playback struct {
+	State    string `json:"state"` // playing, paused, stopped, loading
+	Title    string `json:"title,omitempty"`
+	Position int    `json:"position,omitempty"` // 秒
+	Duration int    `json:"duration,omitempty"` // 秒
+}
+
+// Playback は、機器が再生しているものを返します。
+func (h *Hub) Playback(ctx context.Context, id string) (Playback, error) {
+	return read(ctx, h, id, "再生の状態を読み取る機能", func(ctx context.Context, p Player, d Device) (Playback, error) {
+		return p.Playback(ctx, d)
+	})
+}
+
 // read は、連携部が C を実装していれば、操作と重ならないように f を呼びます。what はできないときに示す名前です。
 func read[C, T any](ctx context.Context, h *Hub, id, what string, f func(context.Context, C, Device) (T, error)) (T, error) {
 	var zero T

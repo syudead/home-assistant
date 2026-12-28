@@ -18,7 +18,7 @@ import (
 
 const didlHead = `<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:pxn="urn:schemas-panasonic-com:pxn">`
 
-const srsResult = `<srs xmlns="urn:schemas-upnp-org:av:srs"><item id="s1"><title>ドラマ</title><scheduledChannelID type="DIGITAL,x">101,1</scheduledChannelID><scheduledStartDateTime>TUET00:55:00</scheduledStartDateTime><scheduledDuration>P01:00:00</scheduledDuration><scheduleState currentErrors="103">ERROR</scheduleState></item>
+const srsResult = `<srs xmlns="urn:schemas-upnp-org:av:srs"><item id="s1"><title>ドラマ</title><scheduledCDSObjectID>TB0_080810</scheduledCDSObjectID><scheduledStartDateTime>TUET00:55:00</scheduledStartDateTime><scheduledDuration>P01:00:00</scheduledDuration><scheduleState currentErrors="103">ERROR</scheduleState></item>
 <item id="s2"><title>映画</title><scheduledStartDateTime>2026-12-29T01:45:00</scheduledStartDateTime><scheduledDuration>P02:10:00</scheduledDuration><scheduleState currentErrors="">OPERATIONAL</scheduleState></item></srs>`
 
 func container(id, title string) string {
@@ -52,7 +52,37 @@ func newFake(t *testing.T, folders map[string][]string) (hub *device.Hub, reques
 		}
 		folder := param(string(b), "ObjectID")
 		*requests = append(*requests, r.URL.Path+" "+strings.Trim(r.Header.Get("SOAPAction"), `"`)+" "+folder)
+		if r.URL.Path == "/Server1/AVT_control" {
+			_, action, _ := strings.Cut(strings.Trim(r.Header.Get("SOAPAction"), `"`), "#")
+			reply := ""
+			switch action {
+			case "SetAVTransportURI":
+				(*requests)[len(*requests)-1] += param(string(b), "CurrentURI")
+				if !strings.Contains(string(b), "&lt;DIDL-Lite") {
+					t.Error("番組の情報を渡していない")
+				}
+			case "Seek":
+				(*requests)[len(*requests)-1] += param(string(b), "Unit") + " " + param(string(b), "Target")
+			case "GetTransportInfo":
+				reply = "<CurrentTransportState>PLAYING</CurrentTransportState>"
+			case "GetPositionInfo":
+				var meta bytes.Buffer
+				xml.EscapeText(&meta, []byte(didlHead+item("i1", "第1回", "")+"</DIDL-Lite>"))
+				reply = "<TrackDuration>0:45:03.000</TrackDuration><TrackMetaData>" + meta.String() + "</TrackMetaData><RelTime>0:01:05.000</RelTime>"
+			}
+			fmt.Fprintf(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:%[1]sResponse xmlns:u="x">%[2]s</u:%[1]sResponse></s:Body></s:Envelope>`, action, reply)
+			return
+		}
 		nodes, ok := folders[folder]
+		if param(string(b), "BrowseFlag") == "BrowseMetadata" {
+			for _, f := range folders {
+				for _, n := range f {
+					if strings.Contains(n, `id="`+folder+`"`) {
+						nodes, ok = []string{n}, true
+					}
+				}
+			}
+		}
 		if !ok {
 			w.WriteHeader(500)
 			io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>701</errorCode><errorDescription>No such object</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
@@ -69,7 +99,7 @@ func newFake(t *testing.T, folders map[string][]string) (hub *device.Hub, reques
 	t.Cleanup(srv.Close)
 	in := NewIntegration("DIGA", "192.168.0.14")
 	in.http.Transport = &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-		if addr != "192.168.0.14:60606" {
+		if addr != "192.168.0.14:60606" && addr != "192.168.0.14:60607" {
 			t.Errorf("接続先 = %s", addr)
 		}
 		return new(net.Dialer).DialContext(ctx, "tcp", srv.Listener.Addr().String())
@@ -124,18 +154,19 @@ func TestBrowse(t *testing.T) {
 }
 
 func TestReservations(t *testing.T) {
-	hub, requests := newFake(t, nil)
+	hub, requests := newFake(t, map[string][]string{"TUNER": {item("TB0_080810", "放送", "")}})
 	got, err := hub.Reservations(t.Context(), "diga:recorder")
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	if r := got[0]; r.ID != "s1" || r.Title != "ドラマ" || r.Start != "毎週火曜 00:55" || r.Seconds != 3600 || !strings.Contains(r.Problem, "103") {
+	if r := got[0]; r.ID != "s1" || r.Title != "ドラマ" || r.Start != "毎週火曜 00:55" || r.Seconds != 3600 || r.Channel != "NHK総合1・東京" || !strings.Contains(r.Problem, "103") {
 		t.Errorf("毎週の予約 = %+v", r)
 	}
 	if r := got[1]; r.Start != "2026-12-29T01:45:00" || r.Seconds != 7800 || r.Problem != "" {
 		t.Errorf("1回の予約 = %+v", r)
 	}
-	if len(*requests) != 1 || !strings.HasSuffix((*requests)[0], "#BrowseRecordSchedules") {
+	hub.Reservations(t.Context(), "diga:recorder")
+	if len(*requests) != 3 || !strings.HasSuffix((*requests)[0], "#BrowseRecordSchedules") { // 放送局の名前は1回だけ調べる
 		t.Errorf("要求 = %v", *requests)
 	}
 }

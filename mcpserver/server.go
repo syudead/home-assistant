@@ -40,7 +40,7 @@ func Handler(hub *device.Hub) http.Handler {
 		Name:  "control_device",
 		Title: "機器の操作",
 		Description: "機器に操作を1回送ります。実際の家電が動きます。変える項目だけを指定してください。" +
-			"button, volume, channel, url は、他の項目と同時に指定できません。" +
+			"button, volume, channel, url, recording と position は、他の項目と同時に指定できません。" +
 			"動画を流すときは、検索などで実際のページの URL を見つけて url に渡してください。URL を推測で作らないでください。" +
 			"停止中のエアコンを動かすには power に true を指定します(climate と同時に指定できます)。",
 	}, t.control)
@@ -59,6 +59,14 @@ func Handler(hub *device.Hub) http.Handler {
 			"resumeSeconds は前回見終えた位置です。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, t.recordings)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "get_playback",
+		Title: "再生中の内容",
+		Description: "hasLibrary が true の機器で再生中の録画の題名と、位置と長さ(秒)を返します。機器は動きません。" +
+			"相対的にとばすときは、今の position から計算して control_device の position に渡してください。" +
+			"機器のリモコンで選んだ録画は、stopped と出ることがあります。",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, t.playback)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "list_reservations",
 		Title: "録画予約の一覧",
@@ -122,16 +130,24 @@ func (t tools) recordings(ctx context.Context, _ *mcp.CallToolRequest, in record
 	return nil, page, nil
 }
 
-type reservationsInput struct {
+type idInput struct {
 	ID string `json:"id" jsonschema:"list_devices が返す機器の id"`
 }
 
-func (t tools) reservations(ctx context.Context, _ *mcp.CallToolRequest, in reservationsInput) (*mcp.CallToolResult, any, error) {
+func (t tools) reservations(ctx context.Context, _ *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
 	list, err := t.hub.Reservations(ctx, in.ID)
 	if err != nil {
 		return nil, nil, err
 	}
 	return nil, map[string]any{"reservations": list}, nil
+}
+
+func (t tools) playback(ctx context.Context, _ *mcp.CallToolRequest, in idInput) (*mcp.CallToolResult, any, error) {
+	p, err := t.hub.Playback(ctx, in.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, p, nil
 }
 
 type controlInput struct {
@@ -142,6 +158,8 @@ type controlInput struct {
 	Volume     *int          `json:"volume,omitempty" jsonschema:"音量。volume のある機器だけ。0〜volume.max"`
 	Channel    string        `json:"channel,omitempty" jsonschema:"映す放送のチャンネルの id(channels[].id)。電源が切れていれば入れる"`
 	URL        string        `json:"url,omitempty" jsonschema:"再生する動画や番組のページの URL(https)。opensURL が true の機器だけ。電源が切れていれば入れる"`
+	Recording  string        `json:"recording,omitempty" jsonschema:"再生する録画の id(list_recordings の entries[].id)。テレビの入力は切り替わらない"`
+	Position   *int          `json:"position,omitempty" jsonschema:"recording を再生し始める位置(秒)。続きからなら resumeSeconds。recording がなければ、再生中の録画をこの位置に移す"`
 	Button     string        `json:"button,omitempty" jsonschema:"押すボタンの id(buttons[].id)"`
 	Repeat     int           `json:"repeat,omitempty" jsonschema:"button を押す回数(1〜20)。30秒送りを3回、など"`
 }
@@ -165,7 +183,7 @@ func (t tools) control(ctx context.Context, _ *mcp.CallToolRequest, in controlIn
 
 func (in controlInput) command() device.Command {
 	cmd := device.Command{Power: in.Power, Brightness: in.Brightness, Volume: in.Volume,
-		Channel: in.Channel, URL: in.URL, Button: in.Button, Repeat: in.Repeat}
+		Channel: in.Channel, URL: in.URL, Recording: in.Recording, Position: in.Position, Button: in.Button, Repeat: in.Repeat}
 	if in.Climate != nil {
 		ch := device.ClimateChange(*in.Climate)
 		cmd.Climate = &ch

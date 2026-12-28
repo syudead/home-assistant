@@ -23,14 +23,17 @@ type Integration struct {
 	name string
 	host string
 	http *http.Client
+	// 予約のチャンネルの ID と名前。変わらないので、一度調べたら覚えておく。
+	channels map[string]string
 }
 
 var _ device.Integration = (*Integration)(nil)
 
 func NewIntegration(name, host string) *Integration {
 	return &Integration{
-		name: name,
-		host: host,
+		name:     name,
+		host:     host,
+		channels: map[string]string{},
 		// DIGA は応答のたびに接続を切る。LAN の機器なので、プロキシは通さない。
 		http: &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}},
 	}
@@ -43,7 +46,16 @@ func (in *Integration) Devices(context.Context) ([]device.Device, error) {
 }
 
 func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Command) (device.Device, error) {
-	if err := in.call(ctx, "cCMD_RC_"+cmd.Button); err != nil {
+	var err error
+	switch {
+	case cmd.Recording != "":
+		err = in.play(ctx, cmd.Recording, cmd.Position)
+	case cmd.Position != nil:
+		err = in.seek(ctx, *cmd.Position)
+	default:
+		err = in.call(ctx, "cCMD_RC_"+cmd.Button)
+	}
+	if err != nil {
 		return d, err
 	}
 	return in.device(), nil

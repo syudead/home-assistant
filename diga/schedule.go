@@ -1,6 +1,7 @@
 package diga
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -16,7 +17,7 @@ type schedules struct {
 	Items []struct {
 		ID       string `xml:"id,attr"`
 		Title    string `xml:"title"`
-		Channel  string `xml:"scheduledChannelID"`
+		Channel  string `xml:"scheduledCDSObjectID"`
 		Start    string `xml:"scheduledStartDateTime"`
 		Duration string `xml:"scheduledDuration"`
 		State    struct {
@@ -46,7 +47,7 @@ func (in *Integration) Reservations(ctx context.Context, _ device.Device) ([]dev
 			}
 		}
 		for _, s := range list.Items {
-			r := device.Reservation{ID: s.ID, Title: s.Title, Channel: s.Channel, Start: startName(s.Start),
+			r := device.Reservation{ID: s.ID, Title: s.Title, Channel: in.channelName(ctx, s.Channel), Start: startName(s.Start),
 				Seconds: seconds(strings.TrimPrefix(s.Duration, "P"))}
 			if strings.TrimSpace(s.State.Value) == "ERROR" {
 				r.Problem = fmt.Sprintf("DIGA がエラーとしています (コード %s)", s.State.Errors)
@@ -57,6 +58,22 @@ func (in *Integration) Reservations(ctx context.Context, _ device.Device) ([]dev
 			return out, nil
 		}
 	}
+}
+
+// channelName は、チャンネルの ID を放送局の名前に直します。調べられなければ ID のままです。
+func (in *Integration) channelName(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	if name, ok := in.channels[id]; ok {
+		return name
+	}
+	name := id
+	if _, list, err := in.metadata(ctx, id); err == nil {
+		name = cmp.Or(list.Nodes[0].Channel, list.Nodes[0].Title, id)
+	}
+	in.channels[id] = name
+	return name
 }
 
 var weekdays = map[string]string{

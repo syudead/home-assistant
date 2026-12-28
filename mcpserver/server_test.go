@@ -62,7 +62,7 @@ func TestListDoesNotOperate(t *testing.T) {
 	fake, srv := serve(t)
 	s := connect(t, srv)
 	tools, err := s.ListTools(context.Background(), nil)
-	if err != nil || len(tools.Tools) != 5 {
+	if err != nil || len(tools.Tools) != 6 {
 		t.Fatalf("%+v, %v", tools, err)
 	}
 	text, ok := call(t, s, "list_devices", `{}`)

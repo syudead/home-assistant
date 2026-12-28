@@ -19,8 +19,12 @@ type Command struct {
 	// Channel と URL は、電源が切れていれば入れてから、その番組や動画を映します。
 	Channel string `json:"channel,omitempty"` // Device.Channels の ID
 	URL     string `json:"url,omitempty"`
-	Button  string `json:"button,omitempty"` // Button.ID
-	Repeat  int    `json:"repeat,omitempty"` // Button を押す回数。0 は1回
+	// Recording は、再生する録画の Entry.ID。Position は再生を始める位置(秒)で、
+	// Recording がなければ、再生中のものの位置を移す。
+	Recording string `json:"recording,omitempty"`
+	Position  *int   `json:"position,omitempty"`
+	Button    string `json:"button,omitempty"` // Button.ID
+	Repeat    int    `json:"repeat,omitempty"` // Button を押す回数。0 は1回
 }
 
 // MaxRepeat は、ボタンを1回の操作で押せる回数の上限です。
@@ -49,7 +53,7 @@ func invalid(format string, args ...any) error {
 func (d Device) Check(cmd Command) error {
 	setting := cmd.Climate != nil || cmd.Brightness != nil
 	single := 0 // ほかの操作と一緒に送れないもの
-	for _, set := range []bool{cmd.Button != "", cmd.Volume != nil, cmd.Channel != "", cmd.URL != ""} {
+	for _, set := range []bool{cmd.Button != "", cmd.Volume != nil, cmd.Channel != "", cmd.URL != "", cmd.Recording != "" || cmd.Position != nil} {
 		if set {
 			single++
 		}
@@ -58,7 +62,7 @@ func (d Device) Check(cmd Command) error {
 	case single == 0 && cmd.Power == nil && !setting:
 		return invalid("操作の内容がありません")
 	case single > 1 || single == 1 && (cmd.Power != nil || setting):
-		return invalid("ボタン、音量、チャンネル、URL は、他の操作と同時に送れません")
+		return invalid("ボタン、音量、チャンネル、URL、録画の再生は、他の操作と同時に送れません")
 	case cmd.Repeat != 0 && (cmd.Button == "" || cmd.Repeat < 1 || cmd.Repeat > MaxRepeat):
 		return invalid("繰り返しは、ボタンを押すときに 1〜%d 回で指定してください", MaxRepeat)
 	case cmd.Power != nil && !*cmd.Power && setting:
@@ -93,6 +97,12 @@ func (d Device) Check(cmd Command) error {
 		if u, err := url.Parse(cmd.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 			return invalid("https:// で始まる動画や番組のページの URL を指定してください")
 		}
+	}
+	if (cmd.Recording != "" || cmd.Position != nil) && !d.HasLibrary {
+		return invalid("%s は録画を再生できません", d.Name)
+	}
+	if cmd.Position != nil && *cmd.Position < 0 {
+		return invalid("位置は 0 以上の秒数で指定してください")
 	}
 	if cmd.Power != nil && d.Power == nil {
 		return invalid("%s は電源のオンとオフに対応していません", d.Name)

@@ -44,7 +44,7 @@ curl -sS --proxytunnel --proxy "$TAILNET_PROXY" http://home-assistant:8123/mcp \
 
 結果は `result.structuredContent` にあります。`result.isError` が true なら失敗で、理由は `result.content[0].text` です。
 
-`control_device` の引数は、`id` と、変える項目(`power` `climate` `brightness` `volume` `channel` `url` `button`)です。詳しい形は `tools/list` で確かめられます。
+`control_device` の引数は、`id` と、変える項目(`power` `climate` `brightness` `volume` `channel` `url` `recording` `position` `button`)です。詳しい形は `tools/list` で確かめられます。
 
 | 頼まれたこと | 引数の例 |
 |---|---|
@@ -55,6 +55,7 @@ curl -sS --proxytunnel --proxy "$TAILNET_PROXY" http://home-assistant:8123/mcp \
 | テレビの音量を20にする | `{"id":"…","volume":20}` |
 | 放送を映す | `{"id":"…","channel":"<channels[].id>"}` |
 | YouTube などの動画を流す | `{"id":"…","url":"<動画のページの URL>"}` |
+| 録画を続きから見る | `{"id":"…","recording":"<list_recordings の id>","position":<resumeSeconds>}` |
 
 ほかに、次のツールがあります。利用者の頼みは、これらを組み合わせてかなえてください。
 
@@ -62,6 +63,7 @@ curl -sS --proxytunnel --proxy "$TAILNET_PROXY" http://home-assistant:8123/mcp \
 |---|---|---|
 | `control_devices` | 複数の操作を順に送る。失敗したらそこで止まる | `{"steps":[{"id":"…","power":true,"waitSeconds":3},{"id":"…","volume":15}]}` |
 | `list_recordings` | レコーダーの録画を探す(機器は動かない) | `{"id":"…","query":"ドラマ"}` |
+| `get_playback` | 再生中の録画の題名と位置を見る(機器は動かない) | `{"id":"…"}` |
 | `list_reservations` | 録画予約と、録画できないおそれのある予約を見る(機器は動かない) | `{"id":"…"}` |
 
 動画の URL は、検索で見つけた実際のものを使ってください。推測で作らないでください。

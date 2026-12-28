@@ -87,6 +87,7 @@ type didl struct {
 		Channel string   `xml:"channelName"`
 		Genres  []string `xml:"genre"`
 		Res     []struct {
+			URL      string `xml:",chardata"`
 			Duration string `xml:"duration,attr"`
 			Resume   string `xml:"ResumePoint,attr"`
 		} `xml:"res"`

@@ -15,6 +15,7 @@ type service struct{ port, path, urn string }
 var (
 	contentDirectory   = service{"60606", "/Server0/CDS_control", "urn:schemas-upnp-org:service:ContentDirectory:2"}
 	scheduledRecording = service{"60606", "/Server0/SRS_control", "urn:schemas-upnp-org:service:ScheduledRecording:1"}
+	avTransport        = service{"60607", "/Server1/AVT_control", "urn:schemas-upnp-org:service:AVTransport:1"}
 )
 
 type arg struct{ name, value string }
@@ -63,6 +64,9 @@ func (in *Integration) soap(ctx context.Context, s service, action string, args 
 	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("DIGA が %s を断りました (%s)", action, res.Status)
+	}
+	if out == nil {
+		return nil
 	}
 	return xml.Unmarshal(envelope.Body.Inner, out)
 }
