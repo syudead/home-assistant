@@ -2,7 +2,10 @@ module github.com/syudead/home-assistant
 
 go 1.25.0
 
-require github.com/modelcontextprotocol/go-sdk v1.9.1
+require (
+	github.com/modelcontextprotocol/go-sdk v1.9.1
+	google.golang.org/protobuf v1.36.12
+)
 
 require (
 	github.com/google/jsonschema-go v0.4.3 // indirect

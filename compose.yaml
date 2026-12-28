@@ -8,6 +8,10 @@ services:
     hostname: home-assistant
     environment:
       NATURE_REMO_TOKEN: ${NATURE_REMO_TOKEN:?Nature Remo のトークンを設定してください}
+      # テレビは、IP アドレスを設定したときだけつなぐ
+      ANDROIDTV_HOST: ${ANDROIDTV_HOST:-}
+      ANDROIDTV_NAME: ${ANDROIDTV_NAME:-}
+      ANDROIDTV_CREDENTIAL: ${ANDROIDTV_CREDENTIAL:-}
     ports:
       - "8123:8123"
     restart: unless-stopped

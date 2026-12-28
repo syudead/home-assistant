@@ -3,10 +3,13 @@
 package integrations
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
+	"github.com/syudead/home-assistant/androidtv"
 	"github.com/syudead/home-assistant/device"
 	"github.com/syudead/home-assistant/remo"
 )
@@ -19,8 +22,17 @@ func FromEnv() (*device.Hub, error) {
 		hub.Add("remo", "Nature Remo", remo.NewIntegration(remo.New(token)))
 		found = true
 	}
+	if host := strings.TrimSpace(os.Getenv("ANDROIDTV_HOST")); host != "" {
+		name := cmp.Or(os.Getenv("ANDROIDTV_NAME"), "Android TV")
+		in, err := androidtv.NewIntegration(name, host, strings.TrimSpace(os.Getenv("ANDROIDTV_CREDENTIAL")))
+		if err != nil {
+			return nil, fmt.Errorf("環境変数 ANDROIDTV_CREDENTIAL を homectl pair-tv で作り直してください: %w", err)
+		}
+		hub.Add("androidtv", name, in)
+		found = true
+	}
 	if !found {
-		return nil, errors.New("つなぐ機器の設定がありません。Nature Remo を使うなら環境変数 NATURE_REMO_TOKEN を設定してください")
+		return nil, errors.New("つなぐ機器の設定がありません。環境変数 NATURE_REMO_TOKEN か ANDROIDTV_HOST を設定してください")
 	}
 	return hub, nil
 }
