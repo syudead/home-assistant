@@ -129,14 +129,6 @@ $compiler.ReferencedAssemblies.AddRange(@(
 ))
 Add-Type -TypeDefinition $source -CompilerParameters $compiler
 
-function Get-MuseSdkToken {
-    $token = [Environment]::GetEnvironmentVariable('MUSE_SDK_TOKEN', 'User')
-    if ($token -notmatch '^mgst_[A-Za-z0-9_-]{43}$') {
-        throw 'ユーザー環境変数 MUSE_SDK_TOKEN に、https://gadgets.muse.ai/settings/sdk-tokens で発行したトークンを設定してください'
-    }
-    $token
-}
-
 # 端末のプログラムを起動し、登録が終わるまでスマートフォンとの間を中継する。
 # Prepare には、先に送るものがあれば書く。Done の行が来たら成功とする。
 function Invoke-MusePairing {

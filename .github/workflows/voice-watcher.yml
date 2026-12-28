@@ -1,0 +1,83 @@
+# SenseCAP Watcher 用の音声端末のファームウェアを作り、模擬の ESP32-S3 に書き込んで試す。main では、まだなければ公開する。
+name: voice-watcher
+on:
+  push:
+    paths: [voice/watcher/**, voice/common.ps1, voice/tests/test_watcher.py, .github/workflows/voice-watcher.yml]
+
+permissions:
+  contents: read
+
+env:
+  # flash.ps1 がダウンロードする版。作り直すときは番号を上げ、flash.ps1 の番号とハッシュも変える
+  RELEASE: watcher-1
+  # espressif/idf:v6.0.3
+  IDF_IMAGE: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: SDK を取り出し、ESP-IDF のイメージを置く場所を空ける
+        run: |
+          sudo rm -rf /usr/local/lib/android
+          sdk=$(sed -n 's/^sdk=//p' voice/pi/install.sh)
+          git init -q sdk && cd sdk
+          git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD
+      - name: ビルド
+        run: |
+          docker pull -q "$IDF_IMAGE"
+          docker run --rm -v "$PWD:/work" -w /work "$IDF_IMAGE" \
+            bash -c 'git config --global --add safe.directory "*" && bash voice/watcher/build.sh sdk out/watcher.zip' > build.log 2>&1 ||
+            { echo "::error title=build::$(tail -n 40 build.log | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          echo "::notice title=build::$(tail -n 1 build.log) $(sha256sum out/watcher.zip | cut -d' ' -f1) $(stat -c %s out/watcher.zip)"
+      - name: 模擬の ESP32-S3 への書き込み
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e FIRMWARE=/work/out/watcher.zip "$IDF_IMAGE" bash -c '
+            apt-get update -q && apt-get install -yq --no-install-recommends libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0 &&
+            python $IDF_PATH/tools/idf_tools.py install qemu-xtensa && . $IDF_PATH/export.sh &&
+            python -m venv /tmp/v && /tmp/v/bin/pip install -q pytest esptool==5.4.0 &&
+            /tmp/v/bin/python -m pytest -q -rs -p no:cacheprovider voice/tests/test_watcher.py' > test.log 2>&1 ||
+            { echo "::error title=test::$(tail -n 60 test.log | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          echo "::notice title=test::$(tail -n 4 test.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+      - uses: actions/upload-artifact@v6
+        with: {name: watcher, path: out, retention-days: 3}
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: {name: watcher, path: out}
+      - name: Windows での準備と、端末がないときの案内
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $firmware = "$PWD\out\watcher.zip"
+          $log = powershell -NoProfile -ExecutionPolicy Bypass -File voice/watcher/flash.ps1 -PrepareOnly -Firmware $firmware 2>&1 | Out-String
+          if ($log -notmatch 'PREPARED') { "::error title=windows::" + ($log.Trim() -replace "`r?`n", '%0A'); exit 1 }
+          [Environment]::SetEnvironmentVariable('MUSE_SDK_TOKEN', 'mgst_' + 'A' * 43, 'User')
+          $log = powershell -NoProfile -ExecutionPolicy Bypass -File voice/watcher/flash.ps1 -Firmware $firmware 2>&1 | Out-String
+          "::notice title=windows::" + ($log.Trim() -replace "`r?`n", '%0A')
+          if ($log -notmatch 'Watcher が見つかりません') { exit 1 }
+          exit 0
+
+  release:
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {name: watcher, path: out}
+      - name: まだなければ公開する
+        run: |
+          gh release view "$RELEASE" >/dev/null 2>&1 && exit 0
+          gh release create "$RELEASE" out/watcher.zip --prerelease --title "SenseCAP Watcher 用の音声端末" \
+            --target "$GITHUB_SHA" --notes "voice/watcher/flash.ps1 が使うファームウェアです。[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) から作り、画面の顔だけを差し替えています。SDK トークンは入っていません。ライセンスは zip の licenses/ にあります。"
+          echo "::notice title=release::$(sha256sum out/watcher.zip)"
