@@ -51,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/connections", s.postConnection)
 	mux.HandleFunc("POST /api/connections/pair", s.postPair)
 	mux.HandleFunc("POST /api/connections/remove", s.postRemove)
+	mux.HandleFunc("POST /api/connections/adb", s.postADB)
 	agent := mcpserver.Handler(s.hub)
 	for _, method := range []string{"GET", "POST", "DELETE"} { // GET と DELETE には 405 を返す
 		mux.Handle(method+" /mcp", agent)
@@ -167,6 +168,18 @@ func (s *Server) postRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeResult(w, struct{}{}, s.connections.Remove(req.ID))
+}
+
+// postADB は、機器の画面で許可されるまで待つので、1分ほどかかることがある。
+func (s *Server) postADB(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+		On bool   `json:"on"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	writeResult(w, struct{}{}, s.connections.SetADB(r.Context(), req.ID, req.On))
 }
 
 func writeResult(w http.ResponseWriter, v any, err error) {

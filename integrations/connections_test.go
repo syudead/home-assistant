@@ -19,6 +19,14 @@ type fakeOpened struct {
 
 func (f fakeOpened) Check(context.Context) error { return f.check }
 
+// adbOpened は、ADB を使える機器です。
+type adbOpened struct {
+	fakeOpened
+	err error
+}
+
+func (a adbOpened) SetADB(context.Context, bool) error { return a.err }
+
 // fakeKinds の "tv" は、コード "123456" で登録でき、認証情報 "secret" がないと開けません。
 var fakeKinds = map[string]kind{
 	"tv": {
@@ -111,5 +119,42 @@ func TestBrokenFileIsKept(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); strings.TrimSpace(string(b)) != "{" {
 		t.Errorf("ファイル = %q", b)
+	}
+}
+
+func TestSetADB(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "connections.json")
+	var refused error
+	var openedWith []bool
+	kinds := map[string]kind{
+		"tv": {open: func(s saved) (opened, error) {
+			openedWith = append(openedWith, s.ADB != nil && *s.ADB)
+			return adbOpened{fakeOpened{Fake: devicetest.New()}, refused}, nil
+		}},
+		"plain": fakeKinds["plain"],
+	}
+	add := func(c *Connections, kind string, err error) string {
+		refused = err
+		if _, err := c.Add(t.Context(), Connection{Type: kind, Name: kind, Host: "10.0.0.2"}, ""); err != nil {
+			t.Fatal(err)
+		}
+		list := c.List()
+		return list[len(list)-1].ID
+	}
+	c := openConnections(device.NewHub(), path, kinds)
+	tv, denied, plain := add(c, "tv", nil), add(c, "tv", errors.New("許可されていません")), add(c, "plain", nil)
+	if err := c.SetADB(t.Context(), tv, true); err != nil {
+		t.Error(err)
+	}
+	if c.SetADB(t.Context(), denied, true) == nil || c.SetADB(t.Context(), plain, true) == nil {
+		t.Error("許可のない機器か、ADB のない機器でオンにできた")
+	}
+	if l := c.List(); !*l[0].ADB || *l[1].ADB || l[2].ADB != nil {
+		t.Errorf("%+v", l)
+	}
+	openedWith = nil
+	openConnections(device.NewHub(), path, kinds) // 起動し直しても覚えている
+	if len(openedWith) != 2 || !openedWith[0] || openedWith[1] {
+		t.Errorf("%v", openedWith)
 	}
 }

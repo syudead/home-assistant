@@ -23,8 +23,11 @@ type Command struct {
 	// Recording がなければ、再生中のものの位置を移す。
 	Recording string `json:"recording,omitempty"`
 	Position  *int   `json:"position,omitempty"`
-	Button    string `json:"button,omitempty"` // Button.ID
-	Repeat    int    `json:"repeat,omitempty"` // Button を押す回数。0 は1回
+	App       string `json:"app,omitempty"`     // 起動するアプリ。Device.Apps の ID
+	StopApp   string `json:"stopApp,omitempty"` // 終了するアプリ。Device.Apps の ID
+	Text      string `json:"text,omitempty"`    // 画面の入力欄に打つ文字
+	Button    string `json:"button,omitempty"`  // Button.ID
+	Repeat    int    `json:"repeat,omitempty"`  // Button を押す回数。0 は1回
 }
 
 // MaxRepeat は、ボタンを1回の操作で押せる回数の上限です。
@@ -53,7 +56,8 @@ func invalid(format string, args ...any) error {
 func (d Device) Check(cmd Command) error {
 	setting := cmd.Climate != nil || cmd.Brightness != nil
 	single := 0 // ほかの操作と一緒に送れないもの
-	for _, set := range []bool{cmd.Button != "", cmd.Volume != nil, cmd.Channel != "", cmd.URL != "", cmd.Recording != "" || cmd.Position != nil} {
+	for _, set := range []bool{cmd.Button != "", cmd.Volume != nil, cmd.Channel != "", cmd.URL != "", cmd.Recording != "" || cmd.Position != nil,
+		cmd.App != "", cmd.StopApp != "", cmd.Text != ""} {
 		if set {
 			single++
 		}
@@ -62,7 +66,7 @@ func (d Device) Check(cmd Command) error {
 	case single == 0 && cmd.Power == nil && !setting:
 		return invalid("操作の内容がありません")
 	case single > 1 || single == 1 && (cmd.Power != nil || setting):
-		return invalid("ボタン、音量、チャンネル、URL、録画の再生は、他の操作と同時に送れません")
+		return invalid("ボタン、音量、チャンネル、URL、録画の再生、アプリ、文字は、他の操作と同時に送れません")
 	case cmd.Repeat != 0 && (cmd.Button == "" || cmd.Repeat < 1 || cmd.Repeat > MaxRepeat):
 		return invalid("繰り返しは、ボタンを押すときに 1〜%d 回で指定してください", MaxRepeat)
 	case cmd.Power != nil && !*cmd.Power && setting:
@@ -97,6 +101,17 @@ func (d Device) Check(cmd Command) error {
 		if u, err := url.Parse(cmd.URL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 			return invalid("https:// で始まる動画や番組のページの URL を指定してください")
 		}
+	}
+	for _, id := range []string{cmd.App, cmd.StopApp} {
+		if id != "" && !slices.ContainsFunc(d.Apps, func(o Option) bool { return o.ID == id }) {
+			return choose("アプリ", id, d.Apps)
+		}
+	}
+	if cmd.Text != "" && !d.TypesText {
+		return invalid("%s に文字は打てません", d.Name)
+	}
+	if len(cmd.Text) > 500 {
+		return invalid("文字が長すぎます")
 	}
 	if (cmd.Recording != "" || cmd.Position != nil) && !d.HasLibrary {
 		return invalid("%s は録画を再生できません", d.Name)

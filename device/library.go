@@ -93,6 +93,7 @@ type Player interface {
 // Playback は再生の状態です。
 type Playback struct {
 	State    string `json:"state"` // playing, paused, stopped, loading
+	App      string `json:"app,omitempty"`
 	Title    string `json:"title,omitempty"`
 	Position int    `json:"position,omitempty"` // 秒
 	Duration int    `json:"duration,omitempty"` // 秒
@@ -102,6 +103,19 @@ type Playback struct {
 func (h *Hub) Playback(ctx context.Context, id string) (Playback, error) {
 	return read(ctx, h, id, "再生の状態を読み取る機能", func(ctx context.Context, p Player, d Device) (Playback, error) {
 		return p.Playback(ctx, d)
+	})
+}
+
+// Screen は、画面を写せる機器の連携部が実装します。
+type Screen interface {
+	// Screen は今の画面の写しを JPEG で返します。機器の状態は変えません。
+	Screen(ctx context.Context, d Device) ([]byte, error)
+}
+
+// Screen は、機器の今の画面の写しを JPEG で返します。
+func (h *Hub) Screen(ctx context.Context, id string) ([]byte, error) {
+	return read(ctx, h, id, "画面を写す機能", func(ctx context.Context, s Screen, d Device) ([]byte, error) {
+		return s.Screen(ctx, d)
 	})
 }
 

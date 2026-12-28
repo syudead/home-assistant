@@ -72,7 +72,7 @@ func (in *Integration) Check(ctx context.Context) error {
 }
 
 func (in *Integration) device() device.Device {
-	return device.Device{ID: "recorder", Name: in.name, Certainty: device.Unknown, HasLibrary: true, HasSchedule: true, Buttons: buttons}
+	return device.Device{ID: "recorder", Name: in.name, Certainty: device.Unknown, HasLibrary: true, HasSchedule: true, HasPlayback: true, Buttons: buttons}
 }
 
 // call は要求を1回だけ送ります。

@@ -27,6 +27,7 @@ type Connection struct {
 	Type string `json:"type"`
 	Name string `json:"name"`
 	Host string `json:"host"`
+	ADB  *bool  `json:"adb,omitempty"` // ADB を使っているか。使えない種類の機器では nil
 }
 
 // saved はファイルに保存する内容です。Credential があれば機器を操作できるので、
@@ -52,7 +53,9 @@ type kind struct {
 var kinds = map[string]kind{
 	"androidtv": {
 		pair: androidtv.Pair,
-		open: func(s saved) (opened, error) { return androidtv.NewIntegration(s.Name, s.Host, s.Credential) },
+		open: func(s saved) (opened, error) {
+			return androidtv.NewIntegration(s.Name, s.Host, s.Credential, s.ADB != nil && *s.ADB)
+		},
 	},
 	"diga": {
 		open: func(s saved) (opened, error) { return diga.NewIntegration(s.Name, s.Host), nil },
@@ -123,6 +126,9 @@ func (c *Connections) List() []Connection {
 	defer c.mu.Unlock()
 	out := []Connection{}
 	for _, s := range c.list {
+		if _, ok := c.hub.Source(s.ID).(adbUser); ok && s.ADB == nil {
+			s.ADB = new(bool)
+		}
 		out = append(out, s.Connection)
 	}
 	return out
@@ -235,6 +241,32 @@ func (c *Connections) add(ctx context.Context, s saved) error {
 	}
 	c.hub.Add(s.ID, s.Name, in)
 	return nil
+}
+
+// adbUser は、ADB を使える機器の連携部が実装します。
+type adbUser interface {
+	// SetADB は、オンにするとき、機器の画面で許可されるのを待ちます。
+	SetADB(ctx context.Context, on bool) error
+}
+
+// SetADB は、登録した機器で ADB を使うかを変えます。
+func (c *Connections) SetADB(ctx context.Context, id string, on bool) error {
+	in, ok := c.hub.Source(id).(adbUser)
+	if !ok {
+		return device.ErrNotFound
+	}
+	if err := in.SetADB(ctx, on); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	i := slices.IndexFunc(c.list, func(s saved) bool { return s.ID == id })
+	if i < 0 {
+		return device.ErrNotFound
+	}
+	list := slices.Clone(c.list)
+	list[i].ADB = &on
+	return c.save(list)
 }
 
 // Remove は登録を消します。

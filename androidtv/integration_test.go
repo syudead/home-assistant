@@ -216,7 +216,7 @@ func setup(t *testing.T) (*fakeTV, *device.Hub) {
 		t.Fatal("ペアリング:", err)
 	}
 	tv.addr = tv.listen(tv.serveRemote)
-	in, err := NewIntegration("テレビ", "", credential)
+	in, err := NewIntegration("テレビ", "", credential, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestUnreachable(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	ln.Close()
 	credential, _ := newCredential()
-	in, err := NewIntegration("テレビ", "", credential)
+	in, err := NewIntegration("テレビ", "", credential, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestUnpaired(t *testing.T) {
 		}
 	}()
 	credential, _ := newCredential()
-	in, _ := NewIntegration("テレビ", "", credential)
+	in, _ := NewIntegration("テレビ", "", credential, false)
 	in.addr = ln.Addr().String()
 	if _, err := in.Devices(context.Background()); !errors.Is(err, errUnpaired) {
 		t.Errorf("err = %v", err)

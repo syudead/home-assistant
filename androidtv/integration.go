@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/syudead/home-assistant/device"
@@ -41,17 +42,25 @@ type Integration struct {
 	addr string
 	cert tls.Certificate
 	s    *session // まだつないでいなければ nil
+
+	adbAddr string
+	adb     atomic.Bool // ADB を使うか
+	apps    []app
+	appsAt  time.Time
 }
 
 var _ device.Integration = (*Integration)(nil)
 
 // NewIntegration の credential には、Pair が返した値を渡します。
-func NewIntegration(name, host, credential string) (*Integration, error) {
+// adb は、テレビで ADB の接続を許可済みで、使うときに true にします。
+func NewIntegration(name, host, credential string, adb bool) (*Integration, error) {
 	cert, err := parseCredential(credential)
 	if err != nil {
 		return nil, err
 	}
-	return &Integration{name: name, addr: net.JoinHostPort(host, remotePort), cert: cert}, nil
+	in := &Integration{name: name, addr: net.JoinHostPort(host, remotePort), cert: cert, adbAddr: net.JoinHostPort(host, adbPort)}
+	in.adb.Store(adb)
+	return in, nil
 }
 
 func (in *Integration) Devices(ctx context.Context) ([]device.Device, error) {
@@ -70,7 +79,9 @@ func (in *Integration) Devices(ctx context.Context) ([]device.Device, error) {
 		defer cancel()
 		s.wait(ctx, func() bool { return s.volume != volume{} })
 	}
-	return []device.Device{in.current(s)}, nil
+	d := in.current(s)
+	in.addADB(ctx, &d)
+	return []device.Device{d}, nil
 }
 
 func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Command) (device.Device, error) {
@@ -92,6 +103,12 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 		err = in.tune(ctx, s, cmd.Channel)
 	case cmd.URL != "":
 		err = in.openURL(ctx, s, cmd.URL)
+	case cmd.App != "":
+		err = in.launch(ctx, s, cmd.App)
+	case cmd.StopApp != "":
+		err = in.stopApp(ctx, cmd.StopApp)
+	case cmd.Text != "":
+		err = in.typeText(ctx, cmd.Text)
 	case kind == "app":
 		err = in.openURL(ctx, s, apps[value])
 	default:
@@ -107,7 +124,9 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 	if err != nil {
 		return d, err
 	}
-	return in.current(s), nil
+	next := in.current(s)
+	in.addADB(ctx, &next)
+	return next, nil
 }
 
 // setVolume は、1段ずつ変えて want に合わせます。値を直接指定する方法はありません。

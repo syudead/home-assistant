@@ -40,13 +40,17 @@ type Device struct {
 	Name      string    `json:"name"`
 	Certainty Certainty `json:"certainty"`
 
-	Power      *Power      `json:"power,omitempty"`
-	Climate    *Climate    `json:"climate,omitempty"`
-	Brightness *Brightness `json:"brightness,omitempty"`
-	Volume     *Volume     `json:"volume,omitempty"`
-	Channels   []Option    `json:"channels,omitempty"` // 選べる放送のチャンネル
-	OpensURL   bool        `json:"opensURL,omitempty"` // 動画などの URL を開いて再生できる
-	App        *Option     `json:"app,omitempty"`      // 今映しているアプリ。ID はパッケージ名など
+	Power       *Power      `json:"power,omitempty"`
+	Climate     *Climate    `json:"climate,omitempty"`
+	Brightness  *Brightness `json:"brightness,omitempty"`
+	Volume      *Volume     `json:"volume,omitempty"`
+	Channels    []Option    `json:"channels,omitempty"`    // 選べる放送のチャンネル
+	OpensURL    bool        `json:"opensURL,omitempty"`    // 動画などの URL を開いて再生できる
+	App         *Option     `json:"app,omitempty"`         // 今映しているアプリ。ID はパッケージ名など
+	Apps        []Option    `json:"apps,omitempty"`        // 起動と終了ができるアプリ
+	TypesText   bool        `json:"typesText,omitempty"`   // 画面の入力欄に文字を打てる
+	HasScreen   bool        `json:"hasScreen,omitempty"`   // 画面の写しを Hub.Screen で見られる
+	HasPlayback bool        `json:"hasPlayback,omitempty"` // 再生中の内容を Hub.Playback で見られる
 	// Input と LastButton は、連携先が最後に送った操作として覚えているものです。実際の状態とは限りません。
 	Input        *Option       `json:"input,omitempty"` // 地デジや BS などの入力
 	LastButton   string        `json:"lastButton,omitempty"`

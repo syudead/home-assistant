@@ -55,6 +55,16 @@ func (h *Hub) Remove(key string) {
 	s.close()
 }
 
+// Source は、Add に渡した連携部を返します。なければ nil です。
+func (h *Hub) Source(key string) Integration {
+	for _, s := range h.list() {
+		if s.key == key {
+			return s.in
+		}
+	}
+	return nil
+}
+
 func (h *Hub) list() []*source {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

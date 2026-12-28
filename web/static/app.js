@@ -479,10 +479,26 @@ async function loadConnections() {
     const list = await api("api/connections");
     $("connection-list").replaceChildren(...list.map((c) => el("li", {},
       el("span", {}, `${c.name}(${c.host})`),
+      c.adb === undefined ? null : el("button", {
+        type: "button", "aria-label": `${c.name} の ADB を${c.adb ? "切る" : "つなぐ"}`, onclick: (e) => setADB(c, e.target),
+      }, c.adb ? "ADB を切る" : "ADB をつなぐ"),
       el("button", { type: "button", "aria-label": `${c.name} の登録を削除`, onclick: () => removeConnection(c) }, "削除"))));
   } catch (err) {
     toast(err.message, true);
   }
+}
+
+async function setADB(c, button) {
+  button.disabled = true;
+  if (!c.adb) toast("テレビの画面に表示が出たら、「このパソコンからの USB デバッグを常に許可する」を選んで許可してください", true);
+  try {
+    await api("api/connections/adb", { id: c.id, on: !c.adb });
+    toast(`${c.name}: ADB を${c.adb ? "切りました" : "つなぎました"}`);
+  } catch (err) {
+    toast(err.message, true);
+  }
+  loadConnections();
+  load(true);
 }
 
 async function removeConnection(c) {
