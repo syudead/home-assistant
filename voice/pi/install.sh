@@ -41,10 +41,10 @@ install -m 0644 "$here/asound.conf" /etc/asound.conf
 install -D -m 0644 "$here/voice-terminal.service" /etc/systemd/system/voice-terminal.service
 install -D -m 0644 "$here/respeaker.rules" /etc/udev/rules.d/70-respeaker.rules
 
-id voice >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$state" --groups audio voice
-install -d -m 0700 -o voice -g voice "$state"
+id voice-terminal >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$state" --groups audio voice-terminal
+install -d -m 0700 -o voice-terminal -g voice-terminal "$state"
 if [ -s "$here/token" ]; then
-    install -m 0600 -o voice -g voice "$here/token" "$state/sdk_token"
+    install -m 0600 -o voice-terminal -g voice-terminal "$here/token" "$state/sdk_token"
     rm -f "$here/token"
 fi
 
@@ -73,7 +73,7 @@ if [ ! -s "$state/pairing.json" ]; then
     systemctl restart bluetooth
     "$app/bin/musegadget" pair || true
     # 登録は root で行うので、待ち受けをする利用者に渡す
-    chown -R voice:voice "$state"
+    chown -R voice-terminal:voice-terminal "$state"
     [ -s "$state/pairing.json" ] || { echo '登録できませんでした。もう一度実行してください' >&2; exit 1; }
 fi
 systemctl enable -q voice-terminal

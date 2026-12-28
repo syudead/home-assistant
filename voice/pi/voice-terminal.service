@@ -4,7 +4,7 @@ Wants=network-online.target
 After=network-online.target sound.target
 
 [Service]
-User=voice
+User=voice-terminal
 SupplementaryGroups=audio
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # VOICE_ARGS など。書き方は voice/README.md を参照

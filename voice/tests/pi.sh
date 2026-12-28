@@ -18,12 +18,12 @@ docker exec pi bash -c '
     printf "{\"access_token\":\"a\",\"refresh_token\":\"r\",\"token_type\":\"device\",\"node_id\":\"gadget-abcdef\",\"access_token_saved_at\":%s}" $(date +%s) \
         > /var/lib/musegadget/pairing.json
     printf "mgst_%043d" 0 > /setup/token
-    chown -R voice:voice /var/lib/musegadget && chmod 600 /var/lib/musegadget/pairing.json'
+    chown -R voice-terminal:voice-terminal /var/lib/musegadget && chmod 600 /var/lib/musegadget/pairing.json'
 docker exec pi sed -i 's/^for _ in \$(seq 60)/for _ in $(seq 15)/' /setup/install.sh
 docker exec pi bash /setup/install.sh > install.log 2>&1 && exit 1   # 音声機器がないので、待ち受けは始まらない
 grep -q 'Array が見つかりません' install.log || show install.log
 grep -q '^register' out/muse.log || show install.log
-docker exec pi bash -c '[ ! -e /setup/token ] && [ "$(stat -c "%U %a" /var/lib/musegadget/sdk_token)" = "voice 600" ]'
+docker exec pi bash -c '[ ! -e /setup/token ] && [ "$(stat -c "%U %a" /var/lib/musegadget/sdk_token)" = "voice-terminal 600" ]'
 docker exec pi systemctl is-active -q voice-terminal
 docker exec pi systemctl is-enabled -q voice-terminal
 memory=$(docker exec pi systemctl show -p MemoryCurrent --value voice-terminal)
