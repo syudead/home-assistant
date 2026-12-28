@@ -52,11 +52,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with: {name: watcher, path: out}
       - name: Windows での準備と、端末がないときの案内
-        shell: powershell
+        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
           $firmware = "$PWD\out\watcher.zip"
-          $log = ./voice/watcher/flash.ps1 -PrepareOnly -Firmware $firmware *>&1 | Out-String
+          $log = powershell -NoProfile -ExecutionPolicy Bypass -File voice/watcher/flash.ps1 -PrepareOnly -Firmware $firmware 2>&1 | Out-String
           if ($log -notmatch 'PREPARED') { "::error title=windows::" + ($log.Trim() -replace "`r?`n", '%0A'); exit 1 }
           [Environment]::SetEnvironmentVariable('MUSE_SDK_TOKEN', 'mgst_' + 'A' * 43, 'User')
           $log = powershell -NoProfile -ExecutionPolicy Bypass -File voice/watcher/flash.ps1 -Firmware $firmware 2>&1 | Out-String

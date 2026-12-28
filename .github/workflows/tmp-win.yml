@@ -1,0 +1,23 @@
+name: tmp-win
+on: push
+permissions: {contents: read, actions: read}
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: {name: watcher, path: out, run-id: 52260245877, github-token: '${{ github.token }}'}
+      - name: Windows での準備と、端末がないときの案内
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $firmware = "$PWD\out\watcher.zip"
+          $log = powershell -NoProfile -ExecutionPolicy Bypass -File voice/watcher/flash.ps1 -PrepareOnly -Firmware $firmware 2>&1 | Out-String
+          if ($log -notmatch 'PREPARED') { "::error title=windows::" + ($log.Trim() -replace "`r?`n", '%0A'); exit 1 }
+          [Environment]::SetEnvironmentVariable('MUSE_SDK_TOKEN', 'mgst_' + 'A' * 43, 'User')
+          $log = powershell -NoProfile -ExecutionPolicy Bypass -File voice/watcher/flash.ps1 -Firmware $firmware 2>&1 | Out-String
+          "::notice title=windows::" + ($log.Trim() -replace "`r?`n", '%0A')
+          if ($log -notmatch 'Watcher が見つかりません') { exit 1 }
+          exit 0
+
