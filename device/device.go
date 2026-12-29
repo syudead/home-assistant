@@ -40,17 +40,21 @@ type Device struct {
 	Name      string    `json:"name"`
 	Certainty Certainty `json:"certainty"`
 
-	Power       *Power      `json:"power,omitempty"`
-	Climate     *Climate    `json:"climate,omitempty"`
-	Brightness  *Brightness `json:"brightness,omitempty"`
-	Volume      *Volume     `json:"volume,omitempty"`
-	Channels    []Option    `json:"channels,omitempty"`    // 選べる放送のチャンネル
-	OpensURL    bool        `json:"opensURL,omitempty"`    // 動画などの URL を開いて再生できる
-	App         *Option     `json:"app,omitempty"`         // 今映しているアプリ。ID はパッケージ名など
-	Apps        []Option    `json:"apps,omitempty"`        // 起動と終了ができるアプリ
-	TypesText   bool        `json:"typesText,omitempty"`   // 画面の入力欄に文字を打てる
-	HasScreen   bool        `json:"hasScreen,omitempty"`   // 画面の写しを Hub.Screen で見られる
-	HasPlayback bool        `json:"hasPlayback,omitempty"` // 再生中の内容を Hub.Playback で見られる
+	Power      *Power      `json:"power,omitempty"`
+	Climate    *Climate    `json:"climate,omitempty"`
+	Brightness *Brightness `json:"brightness,omitempty"`
+	Volume     *Volume     `json:"volume,omitempty"`
+	Channels   []Option    `json:"channels,omitempty"` // 選べる放送のチャンネル
+	// CurrentChannel は今映している放送、LastChannel は別のアプリに移る前に映していた放送です。
+	// ID は Command.Channel に渡せます。
+	CurrentChannel *Channel `json:"currentChannel,omitempty"`
+	LastChannel    *Channel `json:"lastChannel,omitempty"`
+	OpensURL       bool     `json:"opensURL,omitempty"`    // 動画などの URL を開いて再生できる
+	App            *Option  `json:"app,omitempty"`         // 今映しているアプリ。ID はパッケージ名など
+	Apps           []Option `json:"apps,omitempty"`        // 起動と終了ができるアプリ
+	TypesText      bool     `json:"typesText,omitempty"`   // 画面の入力欄に文字を打てる
+	HasScreen      bool     `json:"hasScreen,omitempty"`   // 画面の写しを Hub.Screen で見られる
+	HasPlayback    bool     `json:"hasPlayback,omitempty"` // 再生中の内容を Hub.Playback で見られる
 	// Input と LastButton は、連携先が最後に送った操作として覚えているものです。実際の状態とは限りません。
 	Input        *Option       `json:"input,omitempty"` // 地デジや BS などの入力
 	LastButton   string        `json:"lastButton,omitempty"`
@@ -82,6 +86,14 @@ type Volume struct {
 	Level int  `json:"level"`
 	Max   int  `json:"max"`
 	Muted bool `json:"muted"`
+}
+
+// Channel は、機器から読み取った放送のチャンネルです。
+type Channel struct {
+	ID      string `json:"id"`
+	Number  string `json:"number"`
+	Name    string `json:"name"`
+	Program string `json:"program,omitempty"`
 }
 
 // Climate は温度調整です。今の値と、運転モードごとに選べる値を持ちます。

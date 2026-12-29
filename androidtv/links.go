@@ -14,12 +14,30 @@ var appOf = map[string]string{
 
 // 画面に出す名前。ないものはパッケージ名のまま出す。
 var appNames = map[string]string{
-	"com.google.android.youtube.tv":        "YouTube",
-	"jp.co.sharp.av.android.aquostvapp":    "テレビ",
-	"com.netflix.ninja":                    "Netflix",
-	"com.amazon.amazonvideo.livingroom":    "Prime Video",
-	"com.google.android.tvlauncher":        "ホーム",
-	"com.google.android.apps.tv.launcherx": "ホーム",
+	"com.google.android.youtube.tv":           "YouTube",
+	"com.google.android.youtube.tvmusic":      "YouTube Music",
+	"com.netflix.ninja":                       "Netflix",
+	"com.amazon.amazonvideo.livingroom":       "Prime Video",
+	"jp.unext.tv.player":                      "U-NEXT",
+	"com.android.vending":                     "Google Play ストア",
+	"com.google.android.play.games":           "Google Play ゲーム",
+	"com.google.android.tvlauncher":           "ホーム",
+	"com.google.android.apps.tv.launcherx":    "ホーム",
+	tvApp:                                     "テレビ",
+	"jp.co.sharp.av.android.epglinker":        "番組表",
+	"jp.co.sharp.av.android.reclistlinker":    "録画リスト",
+	"jp.co.sharp.av.android.dlna.homenetwork": "ホームネットワーク",
+	"jp.co.sharp.av.android.emanual":          "電子説明書",
+	"jp.co.sharp.av.android.cocorovision":     "COCORO VISION",
+	"jp.co.sharp.av.android.cocoromusic":      "COCORO MUSIC",
+	"jp.unext.cocorovideo":                    "COCORO VIDEO",
+	"com.mediatek.wwtv.mediaplayer":           "メディアプレーヤー",
+}
+
+// 起動しても使えない、テレビの内部用のアプリ。一覧に出さない。
+var hiddenApps = []string{
+	"com.mediatek.tvinput", "jp.co.sharp.av.android.systemupdate",
+	"jp.co.sharp.av.android.tvcore", "jp.co.sharp.av.android.tvtest",
 }
 
 // resolve は、共有や検索で得た URL を、テレビのアプリが開ける形に直します。

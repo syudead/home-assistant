@@ -98,7 +98,7 @@ func (in *Integration) listApps(ctx context.Context) ([]app, error) {
 	}
 	var found []app
 	for _, m := range launcherActivity.FindAllStringSubmatch(string(out), -1) {
-		if !slices.ContainsFunc(found, func(a app) bool { return a.ID == m[1] }) {
+		if !slices.Contains(hiddenApps, m[1]) && !slices.ContainsFunc(found, func(a app) bool { return a.ID == m[1] }) {
 			found = append(found, app{device.Option{ID: m[1], Name: cmp.Or(appNames[m[1]], m[1])}, m[1] + "/" + m[2]})
 		}
 	}
@@ -123,6 +123,7 @@ func (in *Integration) addADB(ctx context.Context, d *device.Device) {
 		d.Apps = append(d.Apps, a.Option)
 	}
 	d.HasScreen, d.HasPlayback, d.TypesText = true, true, true
+	in.addChannel(ctx, d)
 }
 
 func (in *Integration) launch(ctx context.Context, s *session, id string) error {
@@ -180,6 +181,9 @@ func (in *Integration) Screen(ctx context.Context, _ device.Device) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	if len(out) == 0 {
+		return nil, errors.New("テレビが画面を写せませんでした。放送や、著作権保護のある動画を映しているときは写せないことがあります")
+	}
 	config, err := png.DecodeConfig(bytes.NewReader(out))
 	if err != nil || config.Width > 4096 || config.Height > 4096 {
 		return nil, fmt.Errorf("テレビの画面を写せません (%.100q)", out)
@@ -225,7 +229,11 @@ func (in *Integration) Playback(ctx context.Context, _ device.Device) (device.Pl
 	if err != nil {
 		return device.Playback{}, err
 	}
-	return parseSessions(string(out)), nil
+	front := ""
+	if in.s != nil {
+		front = in.s.currentApp()
+	}
+	return parseSessions(string(out), front), nil
 }
 
 var (
@@ -235,7 +243,8 @@ var (
 )
 
 // parseSessions は、1行目の起動からの秒数と、dumpsys media_session の出力から、再生中のものを選びます。
-func parseSessions(out string) device.Playback {
+// front は前面のアプリです。放送は active=false のままなので、テレビアプリが前面なら番組名を返します。
+func parseSessions(out, front string) device.Playback {
 	first, rest, _ := strings.Cut(out, "\n")
 	uptime, _, _ := strings.Cut(first, " ")
 	now, _ := strconv.ParseFloat(uptime, 64)
@@ -251,16 +260,17 @@ func parseSessions(out string) device.Playback {
 		}
 		block := rest[m[0]:end]
 		state := sessionState.FindStringSubmatch(block)
-		if state == nil || names[state[1]] == "" || !strings.Contains(block, "active=true") {
+		id := rest[m[2]:m[3]]
+		onAir := id == tvApp && front == tvApp
+		if state == nil || names[state[1]] == "" || !onAir && !strings.Contains(block, "active=true") {
 			continue
 		}
-		id := rest[m[2]:m[3]]
 		p := device.Playback{State: names[state[1]], App: cmp.Or(appNames[id], id)}
 		position, _ := strconv.ParseFloat(state[2], 64)
 		speed, _ := strconv.ParseFloat(state[3], 64)
 		updated, _ := strconv.ParseFloat(state[4], 64)
 		position /= 1000
-		if p.State == "playing" && now > 0 { // position は updated の時点のもの
+		if p.State == "playing" && now > 0 && position >= 0 { // position は updated の時点のもの
 			position += max(now-updated/1000, 0) * speed
 		}
 		p.Position = max(int(position), 0)

@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -222,5 +223,91 @@ func TestADBNotAllowed(t *testing.T) {
 	defer cancel()
 	if err := in.SetADB(ctx, true); err == nil || in.adb.Load() {
 		t.Errorf("err = %v, 使う = %v", err, in.adb.Load())
+	}
+}
+
+const channelLog = `12-29 18:30:46.000 D/AquosTvApp_MainActivity( 1): isTvActive : CurrentChannel : Channel{id=81, packageName=x, displayNumber=081, displayName=フジテレビ, description=null}
+12-29 18:31:46.082 D/AquosTvApp_MainActivity( 1): isTvActive : CurrentChannel : Channel{id=80, packageName=x, displayNumber=051, displayName=テレビ朝日, description=null}
+12-29 18:31:46.102 D/TvServiceCecFunction( 1): LastChannelID : 80  Program : Program[1]{channelId=80, title=特番, 第1部, startTimeUtcSec=Tue}
+`
+
+func TestParseChannel(t *testing.T) {
+	want := device.Channel{ID: "tv:80", Number: "051", Name: "テレビ朝日", Program: "特番, 第1部"}
+	if c := parseChannel(channelLog, ""); c == nil || *c != want {
+		t.Errorf("%+v", c)
+	}
+	if c := parseChannel(channelLog, "12-29 18:31:47.999"); c != nil { // 選局する前の記録は使わない
+		t.Errorf("%+v", c)
+	}
+}
+
+// 今のチャンネルを読み、YouTube に移ったあと、元のチャンネルに戻す。
+func TestReturnToChannel(t *testing.T) {
+	_, hub := setup(t)
+	in := hub.Source("androidtv").(*Integration)
+	adb := newFakeADB(t)
+	in.adbAddr = adb.addr
+	tuned := false
+	adb.reply = func(c string) []byte {
+		switch {
+		case strings.Contains(c, "query-activities"):
+			return []byte(appsReply)
+		case strings.Contains(c, "logcat"):
+			if tuned {
+				return []byte(strings.ReplaceAll(channelLog, "18:", "19:"))
+			}
+			return []byte(channelLog)
+		case strings.Contains(c, "date"):
+			return []byte("12-29 18:40:00.999\n")
+		case strings.Contains(c, "am start"):
+			tuned = true
+		}
+		return nil
+	}
+	if err := in.SetADB(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	power := true
+	if _, err := hub.Send(t.Context(), "androidtv:tv", device.Command{Power: &power}); err != nil {
+		t.Fatal(err)
+	}
+	in.s.update(func() { in.s.app = tvApp })
+	on := in.current(in.s)
+	in.addADB(t.Context(), &on)
+	if !on.Power.On || on.CurrentChannel == nil || on.CurrentChannel.Name != "テレビ朝日" || on.LastChannel != nil {
+		t.Fatalf("放送中 = %+v", on.CurrentChannel)
+	}
+	in.s.update(func() { in.s.app = "com.google.android.youtube.tv" })
+	away := in.current(in.s)
+	in.addADB(t.Context(), &away)
+	if away.CurrentChannel != nil || away.LastChannel == nil || away.LastChannel.ID != "tv:80" {
+		t.Fatalf("別のアプリ = %+v", away.LastChannel)
+	}
+	if err := away.Check(device.Command{Channel: "tv:80"}); err != nil {
+		t.Error(err)
+	}
+	adb.commands = nil
+	if err := in.tune(t.Context(), in.s, "tv:80"); err != nil || in.channel == nil || in.channel.ID != "tv:80" {
+		t.Errorf("戻す: %v, %+v", err, in.channel)
+	}
+	if !slices.ContainsFunc(adb.commands, func(c string) bool {
+		return strings.Contains(c, "'content://android.media.tv/channel/80'")
+	}) {
+		t.Errorf("実行 = %q", adb.commands)
+	}
+}
+
+func TestOnAirPlayback(t *testing.T) {
+	const out = `10.0 1.0
+      package=jp.co.sharp.av.android.aquostvapp
+      active=false
+      state=PlaybackState {state=3, position=-1, buffered position=0, speed=1.0, updated=5, actions=0}
+      metadata: size=1, description=番組, null, null
+`
+	if p := parseSessions(out, tvApp); p != (device.Playback{State: "playing", App: "テレビ", Title: "番組"}) {
+		t.Errorf("放送 = %+v", p)
+	}
+	if p := parseSessions(out, "other"); p.State != "stopped" {
+		t.Errorf("別のアプリ = %+v", p)
 	}
 }

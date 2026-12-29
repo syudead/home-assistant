@@ -47,6 +47,11 @@ type Integration struct {
 	adb     atomic.Bool // ADB を使うか
 	apps    []app
 	appsAt  time.Time
+
+	channel  *device.Channel // 最後に読み取ったチャンネル
+	seen     []device.Option // これまでに読み取ったチャンネル
+	tunedLog string          // これより前のログは、選局する前のもの
+	tunedAt  time.Time
 }
 
 var _ device.Integration = (*Integration)(nil)
@@ -114,6 +119,9 @@ func (in *Integration) Send(ctx context.Context, d device.Device, cmd device.Com
 	default:
 		var key int
 		if key, err = strconv.Atoi(value); err == nil {
+			if slices.Contains(tuneKeys, key) {
+				in.willTune(ctx)
+			}
 			if key == keyVolumeUp || key == keyVolumeDown {
 				err = in.changeVolume(ctx, s, key)
 			} else {
@@ -167,17 +175,28 @@ func (in *Integration) turnOn(ctx context.Context, s *session) error {
 // tune は、地デジ、チャンネルの番号の順にキーを押します。
 func (in *Integration) tune(ctx context.Context, s *session, id string) error {
 	i := slices.IndexFunc(channels, func(c channel) bool { return c.ID == id })
-	if i < 0 {
+	byID := strings.HasPrefix(id, channelPrefix)
+	if i < 0 && !byID {
 		return fmt.Errorf("チャンネル %q はありません", id)
 	}
 	if err := in.turnOn(ctx, s); err != nil {
 		return err
 	}
+	in.willTune(ctx)
+	if byID {
+		if err := in.tuneByID(ctx, id); err != nil {
+			return err
+		}
+		return in.checkTuned(ctx, id)
+	}
 	if err := s.press(keyTerrestrial); err != nil {
 		return err
 	}
 	time.Sleep(bandWait)
-	return s.press(channels[i].number)
+	if err := s.press(channels[i].number); err != nil {
+		return err
+	}
+	return in.checkTuned(ctx, id)
 }
 
 // openURL は、URL に対応するアプリで開き、分かる範囲で、そのアプリが前面に出たことを確かめます。

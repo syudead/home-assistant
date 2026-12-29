@@ -68,6 +68,8 @@ curl -sS --proxytunnel --proxy "$TAILNET_PROXY" http://home-assistant:8123/mcp \
 | `get_screen` | テレビの画面の写しを見る(機器は動かない) | `{"id":"…"}` |
 | `list_reservations` | 録画予約と、録画できないおそれのある予約を見る(機器は動かない) | `{"id":"…"}` |
 
+「元に戻して」と頼まれたときのために、テレビで動画などを流す前に、`list_devices` の `currentChannel` と `app`、`get_playback` の題名と位置を控えてください。放送は、`currentChannel.id`(あとからなら `lastChannel.id`)を `channel` に渡すと戻せます。選局した直後は、1分ほど読み取れないことがあります。
+
 動画の URL は、検索で見つけた実際のものを使ってください。推測で作らないでください。
 
 ## 守ること

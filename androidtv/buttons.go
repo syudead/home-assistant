@@ -29,6 +29,9 @@ type channel struct {
 
 const keyTerrestrial = 236
 
+// 押すとチャンネルが変わりうるキー。
+var tuneKeys = append([]int{keyTerrestrial, 166, 167, 239}, numberKeys...)
+
 var numberKeys = []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 7, 227, 228} // リモコンの 1〜12
 
 var channels = func() []channel {
