@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -25,13 +26,19 @@ func main() {
 	if err != nil {
 		log.Println("ホスト名を取得できません:", err)
 	}
+	var voice *url.URL
+	if v := os.Getenv("VOICE_RELAY"); v != "" { // 声の中継。例: http://voice:8765
+		if voice, err = url.Parse(v); err != nil || voice.Host == "" {
+			log.Fatalf("VOICE_RELAY %q が正しくありません", v)
+		}
+	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("http://%s で起動しました", ln.Addr())
 	srv := &http.Server{
-		Handler:           web.New(hub, connections, hostname).Handler(),
+		Handler:           web.New(hub, connections, hostname, voice).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Fatal(srv.Serve(ln))

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func setup(*testing.T) *fixture {
 	f := &fixture{fake: devicetest.New()}
 	hub := device.NewHub()
 	hub.Add("fake", "模擬", f.fake)
-	f.h = New(hub, nil, "MyPC").Handler()
+	f.h = New(hub, nil, "MyPC", nil).Handler()
 	return f
 }
 
@@ -41,7 +42,7 @@ func (f *fixture) do(method, path, body string, edit ...func(*http.Request)) (in
 
 func TestServesPage(t *testing.T) {
 	f := setup(t)
-	for path, want := range map[string]string{"/": "<title>家電の操作</title>", "/app.js": "api/state", "/style.css": ":root"} {
+	for path, want := range map[string]string{"/": "<title>家電の操作</title>", "/app.js": "api/state", "/style.css": ":root", "/panel/": "main.js"} {
 		if code, body := f.do("GET", path, ""); code != 200 || !strings.Contains(body, want) {
 			t.Errorf("%s: %d", path, code)
 		}
@@ -130,7 +131,7 @@ func TestConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{h: New(hub, connections, "MyPC").Handler()}
+	f := &fixture{h: New(hub, connections, "MyPC", nil).Handler()}
 	if code, body := f.do("GET", "/api/connections", ""); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("一覧: %d %s", code, body)
 	}
@@ -144,5 +145,31 @@ func TestConnections(t *testing.T) {
 	}
 	if code, _ := f.do("POST", "/api/connections/remove", `{"id":"none"}`); code != 404 {
 		t.Errorf("ない登録の削除: %d", code)
+	}
+}
+
+func TestRecordings(t *testing.T) {
+	if code, body := setup(t).do("GET", "/api/recordings?id=fake:blind", ""); code != 200 || !strings.Contains(body, `"id":"r1"`) {
+		t.Errorf("%d %s", code, body)
+	}
+}
+
+func TestVoiceProxy(t *testing.T) {
+	if code, _ := setup(t).do("GET", "/api/voice", ""); code != http.StatusNotFound {
+		t.Errorf("中継がないとき: %d", code)
+	}
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(r.URL.Path)) }))
+	defer relay.Close()
+	address, _ := url.Parse(relay.URL)
+	f := &fixture{h: New(device.NewHub(), nil, "MyPC", address).Handler()}
+	for origin, want := range map[string]int{"http://localhost:8123": 200, "https://evil.example": 403, "": 403, "null": 403} {
+		code, body := f.do("GET", "/api/voice", "", func(r *http.Request) { r.Header.Set("Origin", origin) })
+		if code != want || want == 200 && body != "/api/voice" {
+			t.Errorf("%q: %d %s", origin, code, body)
+		}
+	}
+	relay.Close()
+	if code, _ := f.do("GET", "/api/voice", "", func(r *http.Request) { r.Header.Set("Origin", "http://localhost:8123") }); code != http.StatusBadGateway {
+		t.Errorf("中継が止まっているとき: %d", code)
 	}
 }

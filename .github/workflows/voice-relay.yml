@@ -1,0 +1,48 @@
+# iPad の声の中継を、模擬の Muse と録音した声で試し、main の内容を Docker イメージとして ghcr.io に公開する。
+name: voice-relay
+on:
+  push:
+    paths: [voice/relay/**, "!voice/relay/README.md", voice/terminal.py, .github/workflows/voice-relay.yml]
+  workflow_dispatch:
+
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: voice
+          file: voice/relay/Dockerfile
+          load: true
+          tags: relay-test
+      - name: 試す
+        run: |
+          sdk=$(sed -n 's/^sdk=//p' voice/pi/install.sh)
+          git init -q ../sdk
+          (cd ../sdk && git fetch -q --depth 1 https://github.com/facebookincubator/muse-gadget-sdk "$sdk" && git checkout -q FETCH_HEAD)
+          docker run --rm -u 0 -v "$PWD/voice:/voice:ro" -v "$PWD/../sdk/linux/tests:/sdk-tests:ro" \
+            -e SDK_TESTS=/sdk-tests -e SPEAKER_MODEL=/app/relay/speaker.onnx -w /voice/relay/tests relay-test \
+            sh -c 'pip install -q --root-user-action ignore pytest==9.2.0 pytest-xdist==3.9.0 && python -m pytest -q -n 4 -p no:cacheprovider' > log 2>&1 ||
+            { echo "::error title=pytest::$(tail -n 60 log | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          tail -n 3 log
+      - if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # main 以外では、ARM でも組み立てられることだけを確かめる
+      - uses: docker/build-push-action@v7
+        with:
+          context: voice
+          file: voice/relay/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: ghcr.io/syudead/home-assistant:voice
+          labels: org.opencontainers.image.source=https://github.com/syudead/home-assistant

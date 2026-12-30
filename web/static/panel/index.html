@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="家">
+<title>家</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header id="top">
+  <b id="clock"></b><span id="room"></span><span id="error" role="alert" hidden></span>
+  <button id="mic" type="button" class="icon" aria-label="話す" hidden></button>
+  <button id="settings" type="button" class="icon" aria-label="設定"></button>
+</header>
+<main id="home">
+  <section id="climate"></section>
+  <section id="light"></section>
+  <section id="tv"></section>
+</main>
+<div id="talk" role="status" hidden>
+  <div><p id="heard"></p><p id="said"></p></div>
+  <button id="hangup" type="button">終了</button>
+</div>
+<dialog id="sheet"></dialog>
+<div id="voices" hidden></div>
+<div id="standby" hidden><div><b id="big-clock"></b><span id="big-room"></span></div></div>
+<div id="toast" role="status"></div>
+<script src="main.js" type="module"></script>
+</body>
+</html>

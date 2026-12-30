@@ -12,6 +12,8 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"time"
 
@@ -31,14 +33,17 @@ type Server struct {
 	hub         *device.Hub
 	connections *integrations.Connections
 	hostname    string
+	voice       *url.URL
 }
 
 // New の hostname には、このPCに名前でアクセスするときのホスト名を渡します。
-func New(hub *device.Hub, connections *integrations.Connections, hostname string) *Server {
-	return &Server{hub: hub, connections: connections, hostname: strings.ToLower(hostname)}
+// voice は、声を Muse につなぐ中継(voice/relay.py)のアドレスです。なければ nil にします。
+func New(hub *device.Hub, connections *integrations.Connections, hostname string, voice *url.URL) *Server {
+	return &Server{hub: hub, connections: connections, hostname: strings.ToLower(hostname), voice: voice}
 }
 
 func (s *Server) Handler() http.Handler {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	files, err := fs.Sub(static, "static")
 	if err != nil {
 		panic(err)
@@ -52,6 +57,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/connections/pair", s.postPair)
 	mux.HandleFunc("POST /api/connections/remove", s.postRemove)
 	mux.HandleFunc("POST /api/connections/adb", s.postADB)
+	mux.HandleFunc("GET /api/recordings", s.getRecordings)
+	mux.Handle("GET /api/voice", s.voiceProxy())
 	agent := mcpserver.Handler(s.hub)
 	for _, method := range []string{"GET", "POST", "DELETE"} { // GET と DELETE には 405 を返す
 		mux.Handle(method+" /mcp", agent)
@@ -75,7 +82,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				return
 			}
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		policy := "default-src 'self'; frame-ancestors 'none'"
+		if strings.HasPrefix(r.URL.Path, "/panel/") {
+			policy += "; script-src 'self' 'wasm-unsafe-eval'" // 「Hey Muse」の検出器は WebAssembly で動く
+		}
+		w.Header().Set("Content-Security-Policy", policy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
@@ -131,6 +142,35 @@ func (s *Server) postSend(w http.ResponseWriter, r *http.Request) {
 	// 途中で画面を閉じられても、送信は最後まで行う。
 	d, err := s.hub.Send(context.WithoutCancel(r.Context()), req.ID, req.Command)
 	writeResult(w, d, err)
+}
+
+func (s *Server) getRecordings(w http.ResponseWriter, r *http.Request) {
+	page, err := s.hub.Browse(r.Context(), r.URL.Query().Get("id"), device.Query{Limit: 10})
+	writeResult(w, page, err)
+}
+
+// voiceProxy は、iPad の画面の WebSocket を声の中継に渡します。中継は、ほかからは届かない場所で動かします。
+func (s *Server) voiceProxy() http.Handler {
+	if s.voice == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusNotFound, errors.New("声の中継を入れていません"))
+		})
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(s.voice) },
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			log.Println("声の中継につながりません:", err)
+			writeError(w, http.StatusBadGateway, errors.New("声の中継につながりません"))
+		},
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// WebSocket は、ほかのサイトからもプリフライトなしでつなげる。マイクの音や返事を取られないように断る。
+		if origin, err := url.Parse(r.Header.Get("Origin")); err != nil || !strings.EqualFold(origin.Host, r.Host) {
+			writeError(w, http.StatusForbidden, errors.New("このサイトからはつなげません"))
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
 }
 
 // ---- LAN の機器の登録。認証情報は受け取るだけで、応答には含めない ----

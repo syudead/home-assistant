@@ -1,0 +1,145 @@
+// 声の画面。会話の帯と、声の登録。
+import { $, el, icon, button, iconButton, toggle, row, replace, toast } from "./dom.js";
+import { Voice } from "./voice.js";
+
+const PHRASES = ["Hey Muse", "Hey Muse、\n電気を消して", "Hey Muse、\n暖房を23度にして", "Hey Muse、\n明日の天気は?", "Hey Muse、\nテレビの音を下げて", "Hey Muse、\n録画の続きを見せて"];
+const LOUD = 3;            // 静かなときの何倍なら声とみなすか
+const PAUSE_MS = 900;      // これだけ黙ったら、1言の終わり
+const LONGEST_MS = 8000;
+const LINGER_MS = 5000;    // 返事の文を、終わったあとも出しておく長さ
+
+const remember = (on) => { try { localStorage.setItem("voice", on ? "on" : "off"); } catch { /* 次に開いたときに押し直すだけ */ } };
+const wanted = () => { try { return localStorage.getItem("voice") === "on"; } catch { return false; } };
+
+export async function startVoice({ store, standby }) {
+  const settings = $("settings");
+  if ((await fetch("/api/voice")).status === 404) {
+    settings.onclick = () => toast("声の中継を入れていません");
+    return;
+  }
+  const voice = new Voice();
+  const muse = () => ({ unpaired: "Muse に登録していません", waiting: "Muse につないでいます" })[voice.server?.muse] ?? (voice.server ? "" : "NAS の声の中継につながっていません");
+
+  // ---- マイクの印 ----
+
+  let told = "";
+  function show() {
+    const ready = voice.on && !voice.blocked && voice.wake && !muse();
+    $("mic").hidden = false;
+    $("mic").replaceChildren(icon(ready ? "mic" : "mic-off"));
+    $("mic").classList.toggle("danger", !ready && wanted() && !voice.starting);
+    $("mic").setAttribute("aria-label", ready ? "話す" : "声を使う");
+    // 使えていたのに使えなくなったら、気づけるように1度だけ出す
+    const problem = wanted() && !voice.starting ? voice.problem : "";
+    if (problem && problem !== told) toast(problem);
+    told = problem;
+    if (!$("voices").hidden) renderPage();
+  }
+
+  $("mic").onclick = async () => {
+    remember(true);
+    if (!voice.on) return voice.start();
+    voice.resume();
+    if (muse()) return toast(muse());
+    if (voice.problem) toast(voice.problem);
+    voice.call();
+  };
+  addEventListener("pointerup", () => voice.resume());
+
+  // ---- 会話 ----
+
+  let hide;
+  const strip = (on) => { clearTimeout(hide); $("talk").hidden = !on; standby.busy(on); };
+  voice.addEventListener("call", ({ detail: { state } }) => {
+    if ($("talk").hidden) $("said").textContent = "";
+    strip(true);
+    $("hangup").hidden = false;
+    if (state === "listening") $("heard").textContent = "聞いています";
+    else if ($("heard").textContent === "聞いています") $("heard").textContent = "";
+    if (state !== "listening") store.load(); // Muse が動かした家電を映す
+  });
+  voice.addEventListener("heard", ({ detail }) => { $("heard").textContent = detail.text; $("said").textContent = ""; });
+  voice.addEventListener("said", ({ detail }) => { $("said").textContent = detail.text; });
+  voice.addEventListener("end", ({ detail }) => {
+    store.load();
+    $("hangup").hidden = true;
+    if ($("heard").textContent === "聞いています") $("heard").textContent = "";
+    if (detail.error) toast(detail.error);
+    clearTimeout(hide);
+    hide = setTimeout(() => strip(false), $("said").textContent && detail.why !== "hung up" ? LINGER_MS : 0);
+  });
+  $("hangup").onclick = () => voice.hangup();
+
+  // ---- 声の登録 ----
+
+  let step = null;       // 登録の途中なら { index, problem, recording }
+  let done = false;
+
+  function renderPage() {
+    const s = voice.server ?? { voices: [], only: true, level: 3, match: false };
+    const say = [];
+    if (step?.naming) {
+      say.push(el("div", { class: "phrase" }, "だれの声ですか?"), el("div", { class: "stack" },
+        ["自分", "家族1", "家族2", "家族3"].filter((n) => !s.voices.some((v) => v.name === n)).map((n) => button(n, () => { voice.save(n); step = null; done = true; renderPage(); }))));
+    } else if (step) {
+      say.push(el("div", { class: "sub" }, step.problem || `${step.index + 1} / ${PHRASES.length}`),
+        el("div", { class: "phrase" }, PHRASES[step.index]),
+        el("div", { class: "level" }, el("i")),
+        button("やめる", () => { stopStep(); renderPage(); }));
+    } else {
+      const problem = !voice.on ? voice.problem || "マイクを使っていません" : !s.match ? (voice.server ? "この NAS では声の判定を使えません" : muse()) : "";
+      say.push(el("div", { class: "phrase" }, done ? "登録しました" : s.voices.length ? "" : "声を登録すると、\nテレビや来客の声に\n反応しなくなります"),
+        problem ? el("div", { class: "sub" }, problem) : null,
+        !voice.on ? button("マイクを使う", () => { remember(true); voice.start(); }, { class: "main" })
+          : button(s.voices.length ? "声を追加" : "登録を始める", begin, { class: "main", disabled: !s.match || s.voices.length >= 4 }));
+    }
+    const level = el("input", { type: "range", min: "1", max: "5", value: String(s.level), "aria-label": "判定の厳しさ", "data-key": "level", onchange: (e) => voice.settings(s.only, Number(e.target.value)) });
+    const side = [
+      row("「Hey Muse」を聞く", toggle("「Hey Muse」を聞く", voice.on, (on) => { remember(on); if (on) voice.start(); else voice.stop(); })),
+      row("登録した声だけに反応", toggle("登録した声だけに反応", s.only, (on) => voice.settings(on, s.level))),
+      el("div", { class: "field" }, el("div", {}, "判定の厳しさ"), level),
+      ...s.voices.map((v) => row(v.name, button("削除", () => confirm(`「${v.name}」の声を削除しますか?`) && voice.remove(v.id), { class: "danger", "data-key": `remove-${v.id}` }))),
+      row("Muse", el("span", { class: "sub" }, muse() || "つながっています")),
+    ];
+    replace($("voices"), el("header", {}, iconButton("back", "戻る", close, { class: "icon" }), el("h1", {}, "声")),
+      el("div", { class: "cols" }, el("div", { class: "say" }, say), el("div", { class: "side" }, side)));
+  }
+
+  function begin() { done = false; listen(0); }
+
+  function listen(index, problem = "") {
+    step = { index, problem, at: performance.now(), floor: 0.01, spoke: 0, quiet: 0 };
+    voice.enroll(index);
+    renderPage();
+  }
+  function stopStep() { if (step && !step.naming && !step.sent) voice.cancelEnroll(); step = null; }
+
+  // 言い終わりは、自動で見つける
+  voice.addEventListener("level", ({ detail: level }) => {
+    if (!step || step.sent) return;
+    const now = performance.now();
+    const loud = level > Math.max(0.004, step.floor * LOUD);
+    if (!loud) step.floor += (level - step.floor) * 0.1;
+    if (loud) { step.spoke += 1; step.quiet = now; }
+    const bar = $("voices").querySelector(".level i");
+    if (bar) bar.style.width = `${Math.min(100, Math.max(0, (Math.log10(level + 1e-6) + 3) * 45))}%`;
+    if ((step.spoke > 15 && now - step.quiet > PAUSE_MS) || now - step.at > LONGEST_MS) { step.sent = true; voice.enrolled(); }
+  });
+  voice.addEventListener("enrolled", ({ detail }) => {
+    if (!step || step.index !== detail.index) return;
+    if (detail.problem) listen(step.index, `${detail.problem}。もう一度`);
+    else if (step.index + 1 < PHRASES.length) listen(step.index + 1);
+    else { step = { naming: true }; renderPage(); }
+  });
+
+  function open() { done = false; $("voices").hidden = false; renderPage(); }
+  function close() { stopStep(); $("voices").hidden = true; }
+  settings.onclick = open;
+
+  voice.addEventListener("change", show);
+  voice.connect();
+  show();
+  if (wanted()) voice.start();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && wanted() && !voice.on) voice.start(); });
+  setInterval(() => voice.blocked && show(), 2000);
+}

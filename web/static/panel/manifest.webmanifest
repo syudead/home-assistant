@@ -1,0 +1,11 @@
+{
+  "name": "家",
+  "short_name": "家",
+  "id": "/panel/",
+  "start_url": "/panel/",
+  "scope": "/panel/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [{ "src": "icon.png", "sizes": "180x180", "type": "image/png" }]
+}

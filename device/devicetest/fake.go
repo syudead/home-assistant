@@ -45,6 +45,11 @@ func (f *Fake) Send(_ context.Context, d device.Device, cmd device.Command) (dev
 	if cmd.Brightness != nil {
 		d.Brightness = &device.Brightness{Percent: *cmd.Brightness}
 	}
+	if cmd.Volume != nil {
+		v := *d.Volume
+		v.Level = *cmd.Volume
+		d.Volume = &v
+	}
 	if ch := cmd.Climate; ch != nil {
 		c := *d.Climate
 		if ch.Temp != nil {

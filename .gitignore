@@ -2,3 +2,4 @@
 *.exe
 .env
 __pycache__/
+/voice-state/

@@ -2,7 +2,7 @@
 
 「Hey Muse」と呼ぶと Muse との通話が始まり、声で返事する端末です。家電は、Muse が[この家の MCP サーバー](../README.md#muse-から操作する)を呼んで動かします。
 
-機器は、一体型の SenseCAP Watcher を使います。[Raspberry Pi と reSpeaker](#raspberry-pi-と-respeaker-で動かす)、[Windows の PC](#windows-の-pc-で動かす) でも動きます。どれも [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) から作り、呼びかけの検出は端末の中だけで行うので、検出するまで音声は外に送りません。
+機器は、一体型の SenseCAP Watcher を使います。[Raspberry Pi と reSpeaker](#raspberry-pi-と-respeaker-で動かす)、[Windows の PC](#windows-の-pc-で動かす) でも動きます。iPad の画面で話す場合は、[iPad の声の中継](relay/README.md)を見てください。どれも [Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) から作り、呼びかけの検出は端末の中だけで行うので、検出するまで音声は外に送りません。
 
 どれも模擬の機器でだけ試していて、実機ではまだ確かめていません。
 
