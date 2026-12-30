@@ -97,15 +97,6 @@ static inline void one_turn_sound(one_turn_t *t, int64_t at, float db)
     if (t->loud >= ONE_TURN_SPOKE) t->spoke = true;
 }
 
-/* Muse が、聞き取った文を返した */
-static inline void one_turn_heard(one_turn_t *t, int64_t now)
-{
-    if (t->phase != ONE_TURN_LISTENING) return;
-    if (!t->loud) t->spoke_at = now;
-    t->spoke = true;
-    if (now - t->loud_at >= ONE_TURN_HEARD_PAUSE) one_turn_close(t, now, "heard");
-}
-
 static inline void one_turn_said(one_turn_t *t, const char *text)
 {
     size_t have = strlen(t->said), n = strlen(text), cap = sizeof(t->said) - 1;
@@ -154,6 +145,23 @@ static inline bool one_turn_promises(const char *text)
     static const char *const ENDS[] = { "待ちください", "待ってください", "待ってね", "待って", "ますね", "みます",
                                         "確認します", "調べます", "確認中です", NULL };
     return one_turn_ends(text, one_turn_trim(text), ENDS);
+}
+
+/* 言いかけの文か。「えーと」や「リビングの」のあとは、続きを待つ */
+static inline bool one_turn_unfinished(const char *text)
+{
+    static const char *const ENDS[] = { "、", ",", "を", "は", "が", "の", "に", "と", "で", "も", "から", "まで", "けど", NULL };
+    size_t n = one_turn_trim(text);
+    return n < 15 || one_turn_ends(text, n, ENDS);      /* 日本語で5文字 */
+}
+
+/* Muse が、聞き取った文を返した。Muse はもう答え始めるので、テレビの音が続いていても閉じる */
+static inline void one_turn_heard(one_turn_t *t, int64_t now, const char *text)
+{
+    if (t->phase != ONE_TURN_LISTENING) return;
+    if (!t->loud) t->spoke_at = now;
+    t->spoke = true;
+    if (now - t->loud_at >= ONE_TURN_HEARD_PAUSE || !one_turn_unfinished(text)) one_turn_close(t, now, "heard");
 }
 
 /* 20ms ごとに呼ぶ。true なら通話を切る */

@@ -183,7 +183,7 @@ def test_one_turn(tmp_path):
 #include <stdlib.h>
 #include "one_turn.h"
 #define S ONE_TURN_S
-typedef struct { double say, answer, answer_end, live, work_end; float me, tv; const char *said; double heard, sound_end, done; } scene_t;
+typedef struct { double say, answer, answer_end, live, work_end; float me, tv; const char *said; double heard, sound_end, done; const char *text; } scene_t;
 static double shut, cut;
 /* 0秒に呼んだあとの部屋。声とテレビは、音節ごとに大きさが揺れる */
 static const char *play(scene_t s) {
@@ -196,7 +196,7 @@ static const char *play(scene_t s) {
         float me = at < s.say ? s.me - 8 + 8 * fabs(sin(at * 9)) : -80, tv = s.tv - 10 + 10 * fabs(sin(at * 7 + 1));
         bool answering = at >= s.answer && at < s.answer_end;
         if (answering && s.said) one_turn_said(&t, s.said), s.said = NULL;
-        if (s.heard && !heard && at >= s.heard) one_turn_heard(&t, i * S / 50), heard = true;
+        if (s.heard && !heard && at >= s.heard) one_turn_heard(&t, i * S / 50, s.text ? s.text : "電気を消して。"), heard = true;
         one_turn_in_t in = { .now = i * S / 50, .db = me > tv ? me : tv, .live = at >= s.live, .can_hear = !answering,
                              .answering = answering, .working = at >= s.answer_end && at < s.work_end,
                              .finished = at >= s.done, .tail_ms = at < s.answer_end ? 0 : at < s.sound_end ? 200 : 1000 * (at - fmax(s.answer_end, s.sound_end)) };
@@ -226,6 +226,12 @@ int main(void) {
     /* 声と同じ大きさのテレビ: 10秒で閉じる */
     IS(play((scene_t){ .say = 3, .answer = 12, .answer_end = 14, .live = 2, .me = -22, .tv = -20, .said = "消しました。" }), "answered");
     NEAR(shut, 10, 0.3); NEAR(cut, 16, 0.1);
+    /* 依頼を聞き取れたら、テレビが大きくてもすぐ閉じる。言いかけなら、続きを待つ */
+    IS(play((scene_t){ .say = 3, .answer = 6, .answer_end = 8, .live = 2, .me = -22, .tv = -20, .said = "消しました。", .heard = 4.5 }), "answered");
+    NEAR(shut, 4.5, 0.1);
+    IS(play((scene_t){ .say = 7, .answer = 9, .answer_end = 11, .live = 2, .me = -22, .tv = -70, .said = "消しました。", .heard = 4.5, .text = "リビングの電気を。" }), "answered");
+    NEAR(shut, 8.3, 0.4);
+    assert(one_turn_unfinished("えーと。") && !one_turn_unfinished("今日は何曜日ですか？") && !one_turn_unfinished("エアコンつけて"));
     /* 返事がなくても、テレビだけが鳴り続けていても終わる */
     IS(play((scene_t){ .say = 3, .answer = 999, .live = 2, .me = -22, .tv = -20 }), "no answer");
     NEAR(cut, 30, 0.5);

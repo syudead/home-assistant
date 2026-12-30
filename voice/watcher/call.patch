@@ -33,7 +33,7 @@ index f677992..7e019aa 100644
              return false;
          }
 diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
-index 633eed3..b20a8c5 100644
+index 633eed3..3d7b250 100644
 --- a/esp32/components/muse/muse_voice.c
 +++ b/esp32/components/muse/muse_voice.c
 @@ -2349,13 +2349,17 @@ void muse_voice_set_duplex_gate(bool on)
@@ -174,7 +174,7 @@ index 633eed3..b20a8c5 100644
                  say_again_until = 0;   /* its caption replaces the hint */
                  muse_state_set_caption("\"%s\"", text);
 +#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
-+                one_turn_heard(&turn, now);
++                one_turn_heard(&turn, now, text);
 +#endif
 +                if (muse_bench_on()) ESP_LOGI(TAG, "bench heard: %s", text);
                  break;
