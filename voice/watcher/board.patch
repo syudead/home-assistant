@@ -49,21 +49,43 @@ index 4cba240..724cd93 100644
  typedef struct {
      char *data;
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3959f58..dfe9632 100644
+index d416774..7e9e5b9 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -44,6 +44,7 @@
+@@ -23,6 +23,7 @@
+ #endif
+ 
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #include "driver/uart.h"
+@@ -44,6 +45,8 @@
  #include "muse_link.h"
  #endif
  #include "token_fp.h"
 +#include "diagnostic_log.h"
- #if CONFIG_HOMEHUB_VOICE && !CONFIG_MUSE_ENABLED
++bool muse_bench_word(const char *word);   // muse_audio.c
+ #if CONFIG_HOMEHUB_VOICE_SPEAKER && !CONFIG_MUSE_ENABLED
  #include "voice.h"   // vol= (the bench volume)
  #endif
-@@ -130,6 +131,15 @@ bool sdk_token_console_command(const char *line) {
+@@ -130,6 +133,28 @@ bool sdk_token_console_command(const char *line) {
      if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
  #endif
      if (proxy_command(line)) return true;
++    if (!strncmp(line, "bench.tx=", 9)) {   // the radio's strength, quarter dBm: a weak link on purpose
++        esp_err_t err = esp_wifi_set_max_tx_power((int8_t)atoi(line + 9));
++        printf("@bench tx %s\n", esp_err_to_name(err));
++        fflush(stdout);
++        return true;
++    }
++    if (!strncmp(line, "bench.", 6)) {
++        if (!muse_bench_word(line + 6)) {
++            printf("@bench error\n");
++            fflush(stdout);
++        }
++        return true;
++    }
 +    if (!strcmp(line, "log")) {   // what was logged since the boot, off the cable too
 +        diagnostic_log_snapshot_t log = {0};
 +        if (diagnostic_log_snapshot(&log)) {

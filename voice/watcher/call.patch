@@ -1,8 +1,17 @@
 diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
-index 9011f2f..9191f6a 100644
+index 633eed3..7cdb7fd 100644
 --- a/esp32/components/muse/muse_voice.c
 +++ b/esp32/components/muse/muse_voice.c
-@@ -2490,7 +2490,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2349,7 +2349,7 @@ void muse_voice_set_duplex_gate(bool on)
+ #if CONFIG_MUSE_REALTIME_VOICE
+ /* Calls: how far the speaker runs behind a write, and how long the mic stays
+  * shut after Muse's voice stops (half duplex: boards without echo cancellation). */
+-#define CALL_SPEAKER_LAG_US 120000
++#define CALL_SPEAKER_LAG_US 180000
+ #define CALL_TAIL_US 300000
+ #define CALL_AEC_CONVERGE_US 1000000   /* full duplex: the mic shut while the echo canceller converges on a new reply */
+ #define CALL_REPLY_QUIET_US 3000000    /* hands-free: a reply whose end never comes holds this long past its last sound or word */
+@@ -2503,7 +2503,7 @@ static void run_call(bool ptt, size_t waking_chunks)
      muse_wakeword_set_ptt_turn(true);   /* a call pauses the runner like a recorded turn */
      muse_state_set_level(0);
      muse_state_set_progress(0);
@@ -11,7 +20,7 @@ index 9011f2f..9191f6a 100644
  #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
      /* Hands-free only (#382): the mic stays open while Muse talks; NULL (no
       * AEC, or it couldn't start): half-duplex, as without it. */
-@@ -2512,7 +2512,18 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2525,7 +2525,18 @@ static void run_call(bool ptt, size_t waking_chunks)
              pre_get(i, s_chunk);
              c.awaiting |= muse_voice_call_audio(s_chunk, MUSE_AUDIO_CHUNK);
          }
@@ -31,7 +40,23 @@ index 9011f2f..9191f6a 100644
      while (!ended) {
          call_input(&c);
          unsigned press = c.press;
-@@ -2582,7 +2593,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2547,6 +2558,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+                 caption_until = 0;
+                 say_again_until = 0;   /* its caption replaces the hint */
+                 muse_state_set_caption("\"%s\"", text);
++                if (muse_bench_on()) ESP_LOGI(TAG, "bench heard: %s", text);
+                 break;
+             case MUSE_VOICE_CALL_EV_REPLY_START:
+             case MUSE_VOICE_CALL_EV_REPLY:
+@@ -2560,6 +2572,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+                 if (ev == MUSE_VOICE_CALL_EV_REPLY) {
+                     say_again_until = 0;
+                     muse_state_set_caption("%s", text);
++                    if (muse_bench_on()) ESP_LOGI(TAG, "bench reply: %s", text);
+                 }
+                 break;
+             case MUSE_VOICE_CALL_EV_HOLD:
+@@ -2600,7 +2613,7 @@ static void run_call(bool ptt, size_t waking_chunks)
          }
          bool mic = captured && !c.hung_up && !c.server_hold && c.input_epoch == muse_input_call_epoch();
          if (ptt) mic = mic && capture_window && (c.held || c.release_until) && press == c.press && status.capture;
@@ -41,7 +66,7 @@ index 9011f2f..9191f6a 100644
                     !aec &&
  #endif
 diff --git a/esp32/components/muse/muse_voice_call.cpp b/esp32/components/muse/muse_voice_call.cpp
-index 814393d..1f760b7 100644
+index 6d18cdb..588c39d 100644
 --- a/esp32/components/muse/muse_voice_call.cpp
 +++ b/esp32/components/muse/muse_voice_call.cpp
 @@ -80,7 +80,7 @@
@@ -53,7 +78,7 @@ index 814393d..1f760b7 100644
  #define DEFER_SAMPLES (MUSE_VC_MIC_RATE * 5)          /* 5 s of reply waiting for its turn or a release */
  #define PTT_TAIL_MS 1000                              /* quiet after held audio that's still the turn */
  
-@@ -166,6 +166,8 @@ static std::atomic<uint32_t> s_in_written{0};      /* bytes the voice task put i
+@@ -168,6 +168,8 @@ static std::atomic<uint32_t> s_in_written{0};      /* bytes the voice task put i
  static bool v_call, v_ptt, v_talking, v_overflow;   /* v_call: a call, until its ENDED is read */
  static bool v_buffering;
  static int64_t v_first_sample;
@@ -62,7 +87,7 @@ index 814393d..1f760b7 100644
  static uint32_t v_press;             /* the last press number */
  static uint32_t v_press_told;        /* the press read() last reported as a flush */
  
-@@ -804,10 +806,10 @@ static bool run(uint32_t acts, bool allow_stop_drain = true)
+@@ -844,10 +846,10 @@ static bool run(uint32_t acts, bool allow_stop_drain = true)
              strlcpy(why, muse_vc_end_caption(s_call.reason), sizeof(why));
          }
          ESP_LOGI(TAG, "call %s ended: %s after %.1fs; %u audio frames played, %u dropped, %u bad audio, "
@@ -75,7 +100,7 @@ index 814393d..1f760b7 100644
          s_media_id = s_end_id = 0;
          if (!s_cleanup.active || strcmp(s_cleanup.call_id, s_call.call_id) != 0) {
              saved_clear(s_call.call_id);   /* ended, or never needed ending */
-@@ -876,11 +878,11 @@ static uint32_t newest_gen(void)
+@@ -916,11 +918,11 @@ static uint32_t newest_gen(void)
      return s_pending_gen ? s_pending_gen : s_call_gen;
  }
  
@@ -91,7 +116,7 @@ index 814393d..1f760b7 100644
  }
  
  /* Drops what an earlier call left in s_in, ahead of this call's first byte. */
-@@ -1413,8 +1415,8 @@ static bool pump_ptt(int64_t now)
+@@ -1466,8 +1468,8 @@ static bool pump_ptt(int64_t now)
  
  static bool pump_mic(int64_t now)
  {
@@ -102,7 +127,7 @@ index 814393d..1f760b7 100644
          return true;
      }
      if (s_ptt && s_call.state == MUSE_VC_LIVE && !s_call.held && s_media_id) {
-@@ -2090,14 +2092,15 @@ extern "C" size_t muse_voice_call_read_paced(int16_t *pcm, size_t frames, bool *
+@@ -2152,14 +2154,15 @@ extern "C" size_t muse_voice_call_read_paced(int16_t *pcm, size_t frames, bool *
      }
      size_t available = xStreamBufferBytesAvailable(s_out) / sizeof(int16_t);
      if (!available) {
@@ -160,10 +185,10 @@ index 7392e47..3f06b70 100644
  
  /* muse_voice ended a hands-free turn by itself (its 15 s cap, a failure,
 diff --git a/esp32/tests/muse_voice_call_harness.cpp b/esp32/tests/muse_voice_call_harness.cpp
-index b7e5149..c5d4e93 100644
+index 4c4d763..fb3a107 100644
 --- a/esp32/tests/muse_voice_call_harness.cpp
 +++ b/esp32/tests/muse_voice_call_harness.cpp
-@@ -1661,6 +1661,31 @@ static void ptt_hang_up(int64_t id)
+@@ -1747,6 +1747,31 @@ static void ptt_hang_up(int64_t id)
  /* Held audio before the call is up waits for it: none of the mic from before
   * the press, or after the release, goes up; the release is followed by quiet,
   * for as long as the call stays up. */
@@ -195,7 +220,7 @@ index b7e5149..c5d4e93 100644
  static void ptt_startup(void)
  {
      mic(8000, 12000);                   /* idle mic before any press: not this call's */
-@@ -3731,6 +3756,8 @@ static void hands_free_playout(void)
+@@ -4019,6 +4044,8 @@ static void hands_free_playout(void)
      line(id, cavd_id(15000, "a"));   /* an older reply trails the newer one */
      auto legacy = b64(std::vector<int16_t>(960, 17000));
      line(id, R"({"type":"response.output_audio.delta","delta":")" + legacy + R"("})");
@@ -204,7 +229,7 @@ index b7e5149..c5d4e93 100644
      assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 640);
      assert(muse_vc_peak(pcm, 640) <= 5100);
      assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 640);
-@@ -3738,7 +3765,7 @@ static void hands_free_playout(void)
+@@ -4026,7 +4053,7 @@ static void hands_free_playout(void)
      assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 0);
      line(id, cavd_id(10000, "b"));
      assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 0);
@@ -213,31 +238,30 @@ index b7e5149..c5d4e93 100644
      assert(muse_voice_call_read_paced(pcm, 640, &flushed) == 640);   /* isolated final packet */
      muse_voice_call_end();
      serve_ending(id);
-@@ -4514,7 +4541,8 @@ int main(int argc, char **argv)
-                                     device_barge_in_hold_stale_stop, device_barge_in_hold_unnamed,
-                                     ptt_input_suppressed, ptt_input_suppressed_other,
-                                     hands_free_input_suppressed, ptt_gate_dropped, suppressed_turns,
--                                    suppressed_before_turn, ptt_stale_say_again, suppressed_flood_keeps_alias };
-+                                    suppressed_before_turn, ptt_stale_say_again, suppressed_flood_keeps_alias,
+@@ -4805,7 +4832,8 @@ int main(int argc, char **argv)
+                                     suppressed_before_turn, ptt_stale_say_again, suppressed_flood_keeps_alias,
+                                     cjk_call_captions,
+                                      thread_identity, hands_free_reply_over, hands_free_reply_settled,
+-                                    device_barge_in_reply_over };
++                                    device_barge_in_reply_over,
 +                                    hands_free_early_words };
      int which = atoi(argv[1]);
      if (which < 0 || which >= (int)(sizeof(cases) / sizeof(cases[0]))) {
          return 2;
 diff --git a/esp32/tests/test_muse_voice_call.py b/esp32/tests/test_muse_voice_call.py
-index ba8650d..9366c33 100644
+index 060073c..b1b68d4 100644
 --- a/esp32/tests/test_muse_voice_call.py
 +++ b/esp32/tests/test_muse_voice_call.py
-@@ -431,7 +431,8 @@ class VoiceCallSession(unittest.TestCase):
-              'quit_mid_append', 'device_barge_in_hold_then_stop', 'device_barge_in_hold_stale_stop',
-              'device_barge_in_hold_unnamed', 'ptt_input_suppressed', 'ptt_input_suppressed_other',
+@@ -449,7 +449,7 @@ class VoiceCallSession(unittest.TestCase):
               'hands_free_input_suppressed', 'ptt_gate_dropped', 'suppressed_turns',
--             'suppressed_before_turn', 'ptt_stale_say_again', 'suppressed_flood_keeps_alias']
-+             'suppressed_before_turn', 'ptt_stale_say_again', 'suppressed_flood_keeps_alias',
-+             'hands_free_early_words']
+              'suppressed_before_turn', 'ptt_stale_say_again', 'suppressed_flood_keeps_alias',
+              'cjk_call_captions', 'thread_identity', 'hands_free_reply_over', 'hands_free_reply_settled',
+-             'device_barge_in_reply_over']
++             'device_barge_in_reply_over', 'hands_free_early_words']
  
      INC = ['-I', str(FAKES), '-I', str(TESTS), '-I', str(MUSE)]
  
-@@ -490,6 +491,9 @@ class VoiceCallSession(unittest.TestCase):
+@@ -508,6 +508,9 @@ class VoiceCallSession(unittest.TestCase):
          self.assertEqual(bodies, {'input_audio_buffer.append'})   # no commit, clear or response.create
          self.assertGreater(len(appends), 70)
  

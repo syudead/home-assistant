@@ -13,19 +13,20 @@ mkdir -p components/muse/avatar
 cp "$here/face.c" components/muse/avatar/muse_pixel.c
 # call.patch: 呼んでから通話がつながるまでの約2秒の声をためて送る。返事の音は0.2秒ためてから鳴らす
 # board.patch: スピーカーへ送る待ち行列を深くし、音量100で音が割れないようにする。「>log」で起動後の記録を読める
+# bench.patch: 声を出さずに USB から通話を試す(録音をマイクの代わりに流し、返事の音を取り出す)
 # Wi-Fi での更新: SDK の仕組みを、端末が自分で始める
 cp "$here/self_update.c" "$here/update_plan.h" main/
-git -C "$sdk" apply "$here/call.patch" "$here/board.patch" "$here/self-update.patch"
+git -C "$sdk" apply "$here/call.patch" "$here/board.patch" "$here/bench.patch" "$here/self-update.patch"
 
-# ウェイクワード、声での返事、日本語の字幕
+# ウェイクワード、声での返事、日本語の字幕(Noto は中国語用で、「気」「電」「動」など常用の漢字の多くが無い)
 defaults="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-sensecap-watcher"
 defaults+=";devices/sdkconfig.muse-wakeword;devices/sdkconfig.muse-sensecap-watcher-wakeword"
-defaults+=";devices/sdkconfig.muse-realtime-voice;devices/sdkconfig.muse-cjk-noto;$here/sdkconfig"
+defaults+=";devices/sdkconfig.muse-realtime-voice;devices/sdkconfig.muse-cjk;$here/sdkconfig"
 b=build-voice
 idf.py -B $b -DPROJECT_VER="$number.0.0" -DIDF_TARGET=esp32s3 -DSDKCONFIG=$b/sdkconfig -DSDKCONFIG_DEFAULTS="$defaults" build
 
 # 依存関係で設定が黙って外れても、ビルドは通ってしまう
-for c in MUSE_WAKEWORD_ENABLE MUSE_WAKEWORD_STARTS_CALL MUSE_REALTIME_VOICE MUSE_CJK_FONT_NOTO \
+for c in MUSE_WAKEWORD_ENABLE MUSE_WAKEWORD_STARTS_CALL MUSE_REALTIME_VOICE MUSE_CJK_FONT \
     HOMEHUB_OTA_ENABLED HOMEHUB_OTA_BOOT BOOTLOADER_APP_ROLLBACK_ENABLE SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT; do
     grep -qx "CONFIG_$c=y" $b/sdkconfig || { echo "CONFIG_$c が有効になっていません" >&2; exit 1; }
 done

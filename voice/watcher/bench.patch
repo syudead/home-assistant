@@ -1,0 +1,155 @@
+diff --git a/esp32/components/muse/muse_audio.c b/esp32/components/muse/muse_audio.c
+index 3df5600..56e6650 100644
+--- a/esp32/components/muse/muse_audio.c
++++ b/esp32/components/muse/muse_audio.c
+@@ -17,6 +17,8 @@
+ #include "muse_audio.h"
+ 
+ #include <math.h>
++#include <stdatomic.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -605,6 +607,114 @@ void muse_audio_loopback_test(int volume)
+     muse_audio_set_volume(muse_settings_volume());
+ }
+ 
++/* ---- A call checked over USB, with nobody talking: a recording stands in for the mic, and what would have
++ * reached the speaker is kept instead. ---- */
++#define BENCH_IN (MUSE_AUDIO_RATE * 30)
++#define BENCH_OUT (MUSE_AUDIO_RATE * 45)
++static int16_t *s_bench_in, *s_bench_out;
++static size_t s_bench_len, s_bench_at, s_bench_kept;
++static unsigned s_bench_late, s_bench_worst_ms;
++static int64_t s_bench_wrote;
++static atomic_bool s_bench_on;
++
++bool muse_bench_on(void) { return atomic_load(&s_bench_on); }
++
++static void bench_mic(int16_t *mono, size_t n)
++{
++    if (!muse_bench_on()) return;
++    for (size_t i = 0; i < n; i++, s_bench_at++) {
++        mono[i] = s_bench_at < s_bench_len ? s_bench_in[s_bench_at] : (int16_t)((s_bench_at * 7) % 13) - 6;
++    }
++    if (s_bench_at >= BENCH_OUT) atomic_store(&s_bench_on, false);
++}
++
++/* The queue to the speaker holds 90 ms: written later than that, it ran dry. */
++static bool bench_speaker(const int16_t *mono, size_t n)
++{
++    if (!muse_bench_on()) return false;
++    int64_t now = esp_timer_get_time();
++    unsigned ms = s_bench_wrote ? (unsigned)((now - s_bench_wrote) / 1000) : 0;
++    s_bench_wrote = now;
++    if (ms > s_bench_worst_ms) s_bench_worst_ms = ms;
++    if (ms > 90) s_bench_late++;
++    size_t room = BENCH_OUT - s_bench_kept;
++    if (n > room) n = room;
++    memcpy(s_bench_out + s_bench_kept, mono, n * sizeof(int16_t));
++    s_bench_kept += n;
++    return true;
++}
++
++bool muse_bench_word(const char *w)
++{
++    static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++    static void *hog;
++    if (!strncmp(w, "add=", 4)) {
++        if (muse_bench_on()) return false;
++        if (!s_bench_in) s_bench_in = heap_caps_malloc(BENCH_IN * sizeof(int16_t), MALLOC_CAP_SPIRAM);
++        if (!s_bench_out) s_bench_out = heap_caps_malloc(BENCH_OUT * sizeof(int16_t), MALLOC_CAP_SPIRAM);
++        if (!s_bench_in || !s_bench_out) return false;
++        uint8_t *to = (uint8_t *)(s_bench_in + s_bench_len), *end = (uint8_t *)(s_bench_in + BENCH_IN);
++        uint32_t v = 0;
++        int bits = 0;
++        for (const char *p = w + 4; *p && *p != '='; p++) {
++            const char *at = strchr(A, *p);
++            if (!at) return false;
++            v = v << 6 | (uint32_t)(at - A);
++            bits += 6;
++            if (bits >= 8 && to < end) {
++                bits -= 8;
++                *to++ = (uint8_t)(v >> bits);
++            }
++        }
++        s_bench_len = (size_t)((int16_t *)to - s_bench_in);
++        printf("@bench add %u\n", (unsigned)s_bench_len);
++    } else if (!strcmp(w, "run")) {
++        if (!s_bench_len || muse_bench_on()) return false;
++        s_bench_at = s_bench_kept = 0;
++        s_bench_late = s_bench_worst_ms = 0;
++        s_bench_wrote = 0;
++        atomic_store(&s_bench_on, true);
++        printf("@bench run\n");
++    } else if (!strcmp(w, "stat")) {
++        printf("@bench %s in %u of %u out %u late %u worst %u ms internal %u min %u block %u psram %u\n",
++               muse_bench_on() ? "on" : "off", (unsigned)s_bench_at, (unsigned)s_bench_len, (unsigned)s_bench_kept,
++               s_bench_late, s_bench_worst_ms, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
++               (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
++               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
++               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
++    } else if (!strncmp(w, "get=", 4)) {   /* 1050 samples from there on */
++        size_t from = strtoul(w + 4, NULL, 10), n = from < s_bench_kept ? s_bench_kept - from : 0;
++        if (n > 1050) n = 1050;
++        const uint8_t *b = (const uint8_t *)(s_bench_out + from);
++        char *line = heap_caps_malloc(2801, MALLOC_CAP_SPIRAM);
++        if (!line) return false;
++        size_t o = 0;
++        for (size_t i = 0; i < n * 2; i += 3) {
++            uint32_t v = (uint32_t)b[i] << 16 | (i + 1 < n * 2 ? b[i + 1] << 8 : 0) | (i + 2 < n * 2 ? b[i + 2] : 0);
++            for (int k = 18; k >= 0; k -= 6) line[o++] = A[v >> k & 63];
++        }
++        line[o] = 0;
++        printf("@bench get %u %u %s\n", (unsigned)from, (unsigned)n, line);
++        heap_caps_free(line);
++    } else if (!strncmp(w, "hog=", 4)) {   /* KB of internal RAM taken away */
++        heap_caps_free(hog);
++        size_t kb = strtoul(w + 4, NULL, 10);
++        hog = kb ? heap_caps_malloc(kb * 1024, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) : NULL;
++        printf("@bench hog %s\n", !kb || hog ? "ok" : "failed");
++    } else if (!strcmp(w, "end")) {
++        if (muse_bench_on()) return false;
++        s_bench_len = s_bench_kept = 0;
++        heap_caps_free(s_bench_in);
++        heap_caps_free(s_bench_out);
++        s_bench_in = s_bench_out = NULL;
++        printf("@bench end\n");
++    } else {
++        return false;
++    }
++    fflush(stdout);
++    return true;
++}
++
+ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
+ {
+     if (!ensure_open()) {
+@@ -630,6 +740,7 @@ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
+             s_hpf_y1 = y;
+             mono[i] = (int16_t)(y > 32767 ? 32767 : (y < -32768 ? -32768 : y));
+         }
++        bench_mic(mono, n);
+         muse_mirror_audio_capture(mono, n);
+         mono += n;
+         frames -= n;
+@@ -678,6 +789,7 @@ void muse_audio_write_drop(void)
+ esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
+ {
+     bool mirror_only = muse_mirror_audio_playback(mono, frames);
++    if (bench_speaker(mono, frames)) mirror_only = true;
+     if (muse_board->mic_init) {
+         (void)mono;
+         vTaskDelay(pdMS_TO_TICKS((frames * 1000 + MUSE_AUDIO_RATE - 1) / MUSE_AUDIO_RATE));
+diff --git a/esp32/components/muse/muse_audio.h b/esp32/components/muse/muse_audio.h
+index a0a7cdf..6f1aa69 100644
+--- a/esp32/components/muse/muse_audio.h
++++ b/esp32/components/muse/muse_audio.h
+@@ -112,3 +112,6 @@ float muse_audio_level(const int16_t *mono, size_t frames);
+ void muse_audio_chirp(int rising);
+ /* Two-note "ping" for a reply that just arrived. */
+ void muse_audio_notify(void);
++/* A recording stands in for the mic (muse_bench_word, over USB). */
++bool muse_bench_on(void);
++bool muse_bench_word(const char *word);
