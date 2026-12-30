@@ -9,6 +9,8 @@ zip=$(realpath -m "$2")
 cd "$sdk/esp32"
 mkdir -p components/muse/avatar
 cp "$here/face.c" components/muse/avatar/muse_pixel.c
+# 呼んでから通話がつながるまで約2秒かかり、その間の声が捨てられる。ためておいて、つながったら送る
+git -C "$sdk" apply "$here/early-words.patch"
 
 # ウェイクワード、声での返事、日本語の字幕
 defaults="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-sensecap-watcher"

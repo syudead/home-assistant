@@ -9,7 +9,7 @@ permissions:
 
 env:
   # flash.ps1 がダウンロードする版。作り直すときは番号を上げ、flash.ps1 の番号とハッシュも変える
-  RELEASE: watcher-1
+  RELEASE: watcher-2
   # espressif/idf:v6.0.3
   IDF_IMAGE: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
 
@@ -32,6 +32,13 @@ jobs:
             bash -c 'git config --global --add safe.directory "*" && bash voice/watcher/build.sh sdk out/watcher.zip' > build.log 2>&1 ||
             { echo "::error title=build::$(tail -n 40 build.log | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
           echo "::notice title=build::$(tail -n 1 build.log) $(sha256sum out/watcher.zip | cut -d' ' -f1) $(stat -c %s out/watcher.zip)"
+      - name: 通話のテスト(SDK のものに、つながる前の声のテストを足したもの)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" install -q pytest
+          cd sdk/esp32
+          "$RUNNER_TEMP/v/bin/python" -m pytest -q -p no:cacheprovider tests/test_muse_voice_call.py -k VoiceCallSession > "$RUNNER_TEMP/call.log" 2>&1 ||
+            { echo "::error title=call::$(tail -n 30 "$RUNNER_TEMP/call.log" | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+          echo "::notice title=call::$(tail -n 1 "$RUNNER_TEMP/call.log")"
       - name: 模擬の ESP32-S3 への書き込み
         run: |
           docker run --rm -v "$PWD:/work" -w /work -e FIRMWARE=/work/out/watcher.zip "$IDF_IMAGE" bash -c '
