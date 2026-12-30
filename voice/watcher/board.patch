@@ -1,0 +1,78 @@
+diff --git a/esp32/components/muse/boards/board_sensecap_watcher.c b/esp32/components/muse/boards/board_sensecap_watcher.c
+index 071b0a6..f8d4943 100644
+--- a/esp32/components/muse/boards/board_sensecap_watcher.c
++++ b/esp32/components/muse/boards/board_sensecap_watcher.c
+@@ -951,9 +951,9 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
+     i2s_chan_handle_t tx, rx;
+     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+     chan_cfg.auto_clear = true;
+-    /* Live reply audio: 30 ms of DMA each way, not ESP-IDF's 90 (muse_audio_dma.h). */
+-    chan_cfg.dma_desc_num = MUSE_AUDIO_DMA_LIVE_DESC;
+-    chan_cfg.dma_frame_num = MUSE_AUDIO_DMA_LIVE_FRAMES;
++    /* ESP-IDF's 90 ms of DMA each way: with the live 30, a busy moment of the UI leaves gaps in a call's speech. */
++    chan_cfg.dma_desc_num = MUSE_AUDIO_DMA_DEFAULT_DESC;
++    chan_cfg.dma_frame_num = MUSE_AUDIO_DMA_DEFAULT_FRAMES;
+     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &tx, &rx), TAG, "i2s channel");
+ #if CONFIG_MUSE_POWER_TEST
+     /* Publish ownership BEFORE init/enable: partial TX/RX failures must still
+@@ -1005,7 +1005,7 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
+         .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+         .pa_pin = GPIO_NUM_NC,     /* the amplifier is on an expander rail */
+         .use_mclk = true,
+-        .hw_gain = { .pa_voltage = 5.0, .codec_dac_voltage = 3.3 },
++        .hw_gain = { .pa_voltage = 3.3, .codec_dac_voltage = 3.3 },   /* 100 is 0 dB: 5.0 made it +3.6, clipping */
+     };
+     const audio_codec_if_t *dac = es8311_codec_new(&es_cfg);
+ #if CONFIG_MUSE_POWER_TEST
+@@ -2042,8 +2042,8 @@ static const muse_board_t s_board = {
+     /* set_mic_gain's 100 (ES7243E / ES7243): the tuned gain, 30 dB, until this board's
+      * 30 cm speech clip check is measured; then raised to the measured ceiling. */
+     .mic_gain_speech_max_db = MUSE_MIC_GAIN_TUNED,
+-    .i2s_dma_desc = MUSE_AUDIO_DMA_LIVE_DESC,   /* the channels as audio_init makes them */
+-    .i2s_dma_frames = MUSE_AUDIO_DMA_LIVE_FRAMES,
++    .i2s_dma_desc = MUSE_AUDIO_DMA_DEFAULT_DESC,   /* the channels as audio_init makes them */
++    .i2s_dma_frames = MUSE_AUDIO_DMA_DEFAULT_FRAMES,
+     .audio_power = audio_power,
+     .mic_slot = 1,              /* one mic, on the right slot */
+     .poll_buttons = poll_buttons,
+diff --git a/esp32/main/diagnostic_log.h b/esp32/main/diagnostic_log.h
+index 4cba240..724cd93 100644
+--- a/esp32/main/diagnostic_log.h
++++ b/esp32/main/diagnostic_log.h
+@@ -24,7 +24,7 @@
+ extern "C" {
+ #endif
+ 
+-#define DIAGNOSTIC_LOG_CAPACITY_BYTES (16 * 1024)
++#define DIAGNOSTIC_LOG_CAPACITY_BYTES (64 * 1024)
+ 
+ typedef struct {
+     char *data;
+diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
+index 3959f58..dd1a663 100644
+--- a/esp32/main/sdk_token_console.c
++++ b/esp32/main/sdk_token_console.c
+@@ -49,6 +49,7 @@
+ #endif
+ #if CONFIG_HOMEHUB_VOICE && CONFIG_MUSE_WAKEWORD_ENABLE && !CONFIG_MUSE_ENABLED
+ #include "wake_word.h"   // wake.on, wake.off and status
++#include "diagnostic_log.h"
+ #endif
+ 
+ // The chip's own USB port, where it has one and the log goes to it.
+@@ -130,6 +131,15 @@ bool sdk_token_console_command(const char *line) {
+     if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
+ #endif
+     if (proxy_command(line)) return true;
++    if (!strcmp(line, "log")) {   // what was logged since the boot, off the cable too
++        diagnostic_log_snapshot_t log = {0};
++        if (diagnostic_log_snapshot(&log)) {
++            printf("@log %u\n%.*s\n@log end\n", (unsigned)log.len, (int)log.len, log.data);
++            fflush(stdout);
++            diagnostic_log_snapshot_free(&log);
++        }
++        return true;
++    }
+     if (!strcmp(line, "version")) {
+         // The web flasher reads the version back before it says Done.
+         printf("@version %s\n", esp_app_get_description()->version);

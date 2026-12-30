@@ -1,2 +1,4 @@
 # 更新は、ほかの処理がメモリーを使う前に、専用の起動で行う
 CONFIG_HOMEHUB_OTA_BOOT=y
+# 家の中の機器へ Muse からつなぐトンネルは使わない(MCP サーバーへは別の経路で届く)。通話に要るメモリーを約60KB空ける
+CONFIG_HOMEHUB_TUNNEL=n
