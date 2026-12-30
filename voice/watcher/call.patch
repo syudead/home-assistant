@@ -86,7 +86,7 @@ index 633eed3..86fff47 100644
                     !aec &&
  #endif
 diff --git a/esp32/components/muse/muse_voice_call.cpp b/esp32/components/muse/muse_voice_call.cpp
-index 6d18cdb..2440b76 100644
+index 6d18cdb..fd84c9b 100644
 --- a/esp32/components/muse/muse_voice_call.cpp
 +++ b/esp32/components/muse/muse_voice_call.cpp
 @@ -80,7 +80,7 @@
@@ -98,29 +98,38 @@ index 6d18cdb..2440b76 100644
  #define DEFER_SAMPLES (MUSE_VC_MIC_RATE * 5)          /* 5 s of reply waiting for its turn or a release */
  #define PTT_TAIL_MS 1000                              /* quiet after held audio that's still the turn */
  
-@@ -168,6 +168,8 @@ static std::atomic<uint32_t> s_in_written{0};      /* bytes the voice task put i
+@@ -168,6 +168,11 @@ static std::atomic<uint32_t> s_in_written{0};      /* bytes the voice task put i
  static bool v_call, v_ptt, v_talking, v_overflow;   /* v_call: a call, until its ENDED is read */
  static bool v_buffering;
  static int64_t v_first_sample;
++extern "C" __attribute__((weak)) void link_record_call(unsigned seconds, unsigned frames, unsigned dry,
++                                                       unsigned held_ms, unsigned mic_ms);   /* main/link_record.c */
++static unsigned s_held_ms, s_mic_wait_ms;     /* a live call: the longest this loop was held up, the most mic waiting to go up */
 +static std::atomic<uint32_t> s_refills{0};     /* times the speaker ran dry in this call, a reply's end included */
 +#define CUSHION_MS 200
  static uint32_t v_press;             /* the last press number */
  static uint32_t v_press_told;        /* the press read() last reported as a flush */
  
-@@ -844,10 +846,10 @@ static bool run(uint32_t acts, bool allow_stop_drain = true)
+@@ -843,11 +848,16 @@ static bool run(uint32_t acts, bool allow_stop_drain = true)
+         } else {
              strlcpy(why, muse_vc_end_caption(s_call.reason), sizeof(why));
          }
++        const unsigned dry = s_refills.exchange(0);
          ESP_LOGI(TAG, "call %s ended: %s after %.1fs; %u audio frames played, %u dropped, %u bad audio, "
 -                      "%u bad lines, %u long lines skipped",
 +                      "%u bad lines, %u long lines skipped, speaker ran dry %u times",
                   s_call.call_id, muse_vc_end_caption(s_call.reason), (now - s_call.start_us) / 1e6,
                   (unsigned)s_frames_out, (unsigned)s_dropped_audio, (unsigned)s_bad_audio, (unsigned)s_bad_lines,
 -                 (unsigned)s_lines.skipped);
-+                 (unsigned)s_lines.skipped, (unsigned)s_refills.exchange(0));
++                 (unsigned)s_lines.skipped, dry);
++        if (link_record_call) {
++            link_record_call((unsigned)((now - s_call.start_us) / 1000000), (unsigned)s_frames_out, dry, s_held_ms,
++                             s_mic_wait_ms);
++        }
          s_media_id = s_end_id = 0;
          if (!s_cleanup.active || strcmp(s_cleanup.call_id, s_call.call_id) != 0) {
              saved_clear(s_call.call_id);   /* ended, or never needed ending */
-@@ -916,11 +918,11 @@ static uint32_t newest_gen(void)
+@@ -916,11 +926,11 @@ static uint32_t newest_gen(void)
      return s_pending_gen ? s_pending_gen : s_call_gen;
  }
  
@@ -136,7 +145,7 @@ index 6d18cdb..2440b76 100644
  }
  
  /* Drops what an earlier call left in s_in, ahead of this call's first byte. */
-@@ -1464,10 +1466,30 @@ static bool pump_ptt(int64_t now)
+@@ -1464,10 +1474,50 @@ static bool pump_ptt(int64_t now)
      return true;
  }
  
@@ -159,17 +168,45 @@ index 6d18cdb..2440b76 100644
 +    worst = 0;
 +}
 +
++/* The same two for every call, for its record (link_record.c). */
++static void note_flow(int64_t now)
++{
++    static int64_t last;
++    static uint32_t gen;
++    if (s_call.state != MUSE_VC_LIVE) {
++        last = 0;
++        return;
++    }
++    if (gen != s_call_gen) {
++        gen = s_call_gen;
++        last = 0;
++    }
++    if (last && now - last > s_held_ms * 1000LL) s_held_ms = (unsigned)((now - last) / 1000);
++    last = now;
++    unsigned waiting = (unsigned)(xStreamBufferBytesAvailable(s_in) / (MUSE_VC_MIC_RATE * 2 / 1000));
++    if (waiting > s_mic_wait_ms) s_mic_wait_ms = waiting;
++}
++
  static bool pump_mic(int64_t now)
  {
 -    if (ptt_keeps_audio() && s_call.state != MUSE_VC_LIVE) {
 -        drop_before_call();   /* held audio waits for the call */
 +    bench_flow(now);
++    note_flow(now);
 +    if (keeps_audio() && s_call.state != MUSE_VC_LIVE) {
 +        drop_before_call();   /* what was said waits for the call */
          return true;
      }
      if (s_ptt && s_call.state == MUSE_VC_LIVE && !s_call.held && s_media_id) {
-@@ -2152,14 +2174,15 @@ extern "C" size_t muse_voice_call_read_paced(int16_t *pcm, size_t frames, bool *
+@@ -1620,6 +1670,7 @@ static bool begin_call(uint32_t gen)
+     s_drop = false;
+     s_end_was_sent = s_end_final = false;
+     s_bad_lines = s_bad_audio = s_dropped_audio = s_frames_out = 0;
++    s_held_ms = s_mic_wait_ms = 0;
+     if (s_quit.load() || s_end_gen.load() == gen) {
+         /* Quit, or hung up, while the platform kept the record: never place the call, and keep nothing of it. */
+         saved_clear(id);
+@@ -2152,14 +2203,15 @@ extern "C" size_t muse_voice_call_read_paced(int16_t *pcm, size_t frames, bool *
      }
      size_t available = xStreamBufferBytesAvailable(s_out) / sizeof(int16_t);
      if (!available) {

@@ -93,8 +93,39 @@ index 4cba240..931dc03 100644
  
  typedef struct {
      char *data;
+diff --git a/esp32/main/noise_control.cpp b/esp32/main/noise_control.cpp
+index c2394ed..a9e2d8f 100644
+--- a/esp32/main/noise_control.cpp
++++ b/esp32/main/noise_control.cpp
+@@ -2223,7 +2223,8 @@ static char *build_register_json(void) {
+                 "Report Link health: battery level (percent), voltage, whether "
+                 "it is charging or on USB power (each null if not measurable), "
+                 "and connectivity_events, recent Wi-Fi, session and tunnel "
+-                "outages with causes",
++                "outages with causes. voice_calls: the last voice calls, how often "
++                "the speaker ran dry, and pings to the router and past it",
+                 nullptr, nullptr);
+     add_command(commands, "device.guide",
+                 "This device's usage guide (Markdown): what it is, its "
+@@ -2734,6 +2735,8 @@ static void add_device_auth_health(cJSON *health, cJSON *warnings) {
+ }
+ #endif
+ 
++extern "C" void link_record_add_json(cJSON *health);   // link_record.c
++
+ extern "C" cJSON *noise_ctrl_device_health_json(bool for_bug_report) {
+     char wifi_ssid[sizeof(s_wifi_ssid)];
+     copy_wifi_ssid(wifi_ssid, sizeof(wifi_ssid));
+@@ -2811,6 +2814,7 @@ extern "C" cJSON *noise_ctrl_device_health_json(bool for_bug_report) {
+     cJSON_AddNumberToObject(tunnel, "tx_dropped", tun_stats.tx_dropped);
+     cJSON_AddItemToObject(health, "tunnel", tunnel);
+ #endif
++    link_record_add_json(health);
+     link_events_add_json(health, "connectivity_events",
+                          for_bug_report ? LINK_EVENTS_CAPACITY
+                                         : LINK_EVENTS_HEALTH_MAX);
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index d416774..4ac95b5 100644
+index d416774..7e9e5b9 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
 @@ -23,6 +23,7 @@
@@ -105,102 +136,16 @@ index d416774..4ac95b5 100644
  #include <string.h>
  
  #include "driver/uart.h"
-@@ -44,6 +45,13 @@
+@@ -44,6 +45,8 @@
  #include "muse_link.h"
  #endif
  #include "token_fp.h"
 +#include "diagnostic_log.h"
-+#include <stdatomic.h>
-+#include "esp_heap_caps.h"
-+#include "esp_netif.h"
-+#include "lwip/ip_addr.h"
-+#include "ping/ping_sock.h"
 +bool muse_bench_word(const char *word);   // muse_audio.c
  #if CONFIG_HOMEHUB_VOICE_SPEAKER && !CONFIG_MUSE_ENABLED
  #include "voice.h"   // vol= (the bench volume)
  #endif
-@@ -125,11 +133,113 @@ done:
-     return true;
- }
- 
-+// 100 pings of 1000 bytes, 10 a second, to the router and to 1.1.1.1 at once; one line each at the end.
-+#define BENCH_PINGS 100
-+typedef struct {
-+    const char *name;
-+    uint16_t ms[BENCH_PINGS];
-+    int got, lost;
-+} bench_ping_t;
-+static bench_ping_t *s_pings;
-+static atomic_int s_pings_left;
-+
-+static void bench_ping_ok(esp_ping_handle_t h, void *arg) {
-+    bench_ping_t *b = arg;
-+    uint32_t ms = 0;
-+    esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &ms, sizeof(ms));
-+    if (b->got < BENCH_PINGS) b->ms[b->got++] = (uint16_t)(ms > 65535 ? 65535 : ms);
-+}
-+
-+static void bench_ping_lost(esp_ping_handle_t h, void *arg) {
-+    (void)h;
-+    ((bench_ping_t *)arg)->lost++;
-+}
-+
-+static int bench_order(const void *a, const void *b) {
-+    return *(const uint16_t *)a - *(const uint16_t *)b;
-+}
-+
-+static void bench_ping_end(esp_ping_handle_t h, void *arg) {
-+    bench_ping_t *b = arg;
-+    wifi_ap_record_t ap = {0};
-+    wifi_ps_type_t ps = WIFI_PS_NONE;
-+    int8_t tx = 0;
-+    esp_wifi_sta_get_ap_info(&ap);
-+    esp_wifi_get_ps(&ps);
-+    esp_wifi_get_max_tx_power(&tx);
-+    qsort(b->ms, (size_t)b->got, sizeof(b->ms[0]), bench_order);
-+    printf("@bench net %s got %d lost %d median %d p95 %d max %d ms rssi %d ch %d ps %d tx %d\n", b->name, b->got, b->lost,
-+           b->got ? b->ms[b->got / 2] : -1, b->got ? b->ms[b->got * 95 / 100] : -1, b->got ? b->ms[b->got - 1] : -1,
-+           ap.rssi, ap.primary, (int)ps, tx);
-+    fflush(stdout);
-+    esp_ping_delete_session(h);
-+    atomic_fetch_sub(&s_pings_left, 1);
-+}
-+
-+static void bench_net(void) {
-+    esp_netif_ip_info_t ip = {0};
-+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-+    if (!s_pings) s_pings = heap_caps_malloc(2 * sizeof(*s_pings), MALLOC_CAP_SPIRAM);
-+    if (!sta || esp_netif_get_ip_info(sta, &ip) != ESP_OK || !ip.gw.addr || !s_pings || atomic_load(&s_pings_left)) {
-+        printf("@bench error\n");
-+        fflush(stdout);
-+        return;
-+    }
-+    const uint32_t to[2] = {ip.gw.addr, ESP_IP4TOADDR(1, 1, 1, 1)};
-+    memset(s_pings, 0, 2 * sizeof(*s_pings));
-+    s_pings[0].name = "router";
-+    s_pings[1].name = "internet";
-+    for (int i = 0; i < 2; i++) {
-+        esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
-+        cfg.count = BENCH_PINGS;
-+        cfg.interval_ms = 100;
-+        cfg.timeout_ms = 1000;
-+        cfg.data_size = 1000;
-+        ip_addr_set_ip4_u32(&cfg.target_addr, to[i]);
-+        esp_ping_callbacks_t cb = {.cb_args = &s_pings[i], .on_ping_success = bench_ping_ok,
-+                                   .on_ping_timeout = bench_ping_lost, .on_ping_end = bench_ping_end};
-+        esp_ping_handle_t h;
-+        if (esp_ping_new_session(&cfg, &cb, &h) != ESP_OK) {
-+            printf("@bench error\n");
-+            fflush(stdout);
-+            continue;
-+        }
-+        atomic_fetch_add(&s_pings_left, 1);
-+        esp_ping_start(h);
-+    }
-+}
-+
- bool sdk_token_console_command(const char *line) {
- #if CONFIG_HOMEHUB_PAIR_CONFIRM_CONSOLE
+@@ -130,6 +133,28 @@ bool sdk_token_console_command(const char *line) {
      if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
  #endif
      if (proxy_command(line)) return true;
@@ -208,10 +153,6 @@ index d416774..4ac95b5 100644
 +        esp_err_t err = esp_wifi_set_max_tx_power((int8_t)atoi(line + 9));
 +        printf("@bench tx %s\n", esp_err_to_name(err));
 +        fflush(stdout);
-+        return true;
-+    }
-+    if (!strcmp(line, "bench.net")) {   // is the Wi-Fi hop losing packets, or what's past the router?
-+        bench_net();
 +        return true;
 +    }
 +    if (!strncmp(line, "bench.", 6)) {
