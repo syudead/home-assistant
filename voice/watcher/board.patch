@@ -1,5 +1,5 @@
 diff --git a/esp32/components/muse/boards/board_sensecap_watcher.c b/esp32/components/muse/boards/board_sensecap_watcher.c
-index 071b0a6..f8d4943 100644
+index 071b0a6..e305ed2 100644
 --- a/esp32/components/muse/boards/board_sensecap_watcher.c
 +++ b/esp32/components/muse/boards/board_sensecap_watcher.c
 @@ -951,9 +951,9 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
@@ -24,12 +24,15 @@ index 071b0a6..f8d4943 100644
      };
      const audio_codec_if_t *dac = es8311_codec_new(&es_cfg);
  #if CONFIG_MUSE_POWER_TEST
-@@ -2042,8 +2042,8 @@ static const muse_board_t s_board = {
+@@ -2042,8 +2042,11 @@ static const muse_board_t s_board = {
      /* set_mic_gain's 100 (ES7243E / ES7243): the tuned gain, 30 dB, until this board's
       * 30 cm speech clip check is measured; then raised to the measured ceiling. */
      .mic_gain_speech_max_db = MUSE_MIC_GAIN_TUNED,
 -    .i2s_dma_desc = MUSE_AUDIO_DMA_LIVE_DESC,   /* the channels as audio_init makes them */
 -    .i2s_dma_frames = MUSE_AUDIO_DMA_LIVE_FRAMES,
++    /* At volume 100 replies were still quiet: speech made even and loud, its peaks held at -1 dBFS. */
++    .speaker_speech_chain = true,
++    .speaker_dsp_hpf_hz = 350,
 +    .i2s_dma_desc = MUSE_AUDIO_DMA_DEFAULT_DESC,   /* the channels as audio_init makes them */
 +    .i2s_dma_frames = MUSE_AUDIO_DMA_DEFAULT_FRAMES,
      .audio_power = audio_power,
