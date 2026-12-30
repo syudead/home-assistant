@@ -9,7 +9,7 @@ permissions:
 
 env:
   # 作り直すときは番号を上げる。公開されたら release.txt を書き換えて main に入れると、端末が Wi-Fi で更新する
-  NUMBER: 2
+  NUMBER: 3
   # espressif/idf:v6.0.3
   IDF_IMAGE: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
 
