@@ -7,6 +7,7 @@
  * 元の版に戻す。
  */
 #include <stdio.h>
+#include <strings.h>
 #include <time.h>
 
 #include "app.h"
@@ -27,10 +28,19 @@ static const char *TAG = "self_update";
 
 bool muse_voice_call_busy(void);    /* muse_voice_call_priv.h */
 
+static int64_t s_now;       /* 直前に読みに行った時刻。端末の時計は、合っていないことがある */
+
+static esp_err_t on_http(esp_http_client_event_t *ev)
+{
+    if (ev->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(ev->header_key, "Date")) s_now = update_http_time(ev->header_value);
+    return ESP_OK;
+}
+
 static long published_version(void)
 {
     char text[128] = "";
-    esp_http_client_config_t config = { .url = PUBLISHED, .crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = 15000 };
+    esp_http_client_config_t config = { .url = PUBLISHED, .crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = 15000,
+                                        .event_handler = on_http };
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (!client) return 0;
     esp_err_t err = esp_http_client_open(client, 0);
@@ -77,7 +87,7 @@ static void update_task(void *arg)
         while (!noise_ctrl_is_connected()) vTaskDelay(pdMS_TO_TICKS(10000));
         vTaskDelay(pdMS_TO_TICKS(60000));
         check();
-        vTaskDelay(pdMS_TO_TICKS(1000) * update_wait_s(time(NULL)));
+        vTaskDelay(pdMS_TO_TICKS(1000) * update_wait_s(s_now ? s_now : time(NULL)));
     }
 }
 

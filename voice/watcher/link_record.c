@@ -39,7 +39,8 @@ typedef struct {
 
 typedef struct {
     unsigned seconds, frames, dry, held_ms, mic_ms;
-    int rssi;
+    int rssi, ps;
+    long long wall_ms;
 } call_t;
 
 static atomic_flag s_working = ATOMIC_FLAG_INIT;     /* 記録の作業は、同時に1つ */
@@ -135,12 +136,12 @@ static void record_task(void *arg)
     char line[LINE], net[110] = "", at[20];
     vTaskDelay(pdMS_TO_TICKS(3000));
     if (!muse_voice_call_busy()) measure(net, sizeof(net));     /* 続けて話していれば、邪魔をしない */
-    time_t now = time(NULL);
+    time_t now = c.wall_ms / 1000 + 3;
     struct tm tm;
     gmtime_r(&now, &tm);
     strftime(at, sizeof(at), "%m-%dT%H:%MZ", &tm);
-    snprintf(line, sizeof(line), "%s %us frames %u dry %u held %ums mic %ums rssi %d%s", at, c.seconds, c.frames,
-             c.dry, c.held_ms, c.mic_ms, c.rssi, net);
+    snprintf(line, sizeof(line), "%s %us frames %u dry %u held %ums mic %ums rssi %d ps %d%s", at, c.seconds, c.frames,
+             c.dry, c.held_ms, c.mic_ms, c.rssi, c.ps, net);
     ESP_LOGI(TAG, "%s", line);
     add_line(line);
     atomic_flag_clear(&s_working);
@@ -148,13 +149,16 @@ static void record_task(void *arg)
 }
 
 /* 通話の終わりに、通話の処理から呼ばれる(muse_voice_call.cpp) */
-void link_record_call(unsigned seconds, unsigned frames, unsigned dry, unsigned held_ms, unsigned mic_ms)
+void link_record_call(unsigned seconds, unsigned frames, unsigned dry, unsigned held_ms, unsigned mic_ms,
+                      long long wall_ms)
 {
     if (atomic_flag_test_and_set(&s_working)) return;       /* 前の通話の分がまだ終わっていない */
     call_t *c = malloc(sizeof(*c));
     wifi_ap_record_t ap = { 0 };
+    wifi_ps_type_t ps = WIFI_PS_NONE;
     esp_wifi_sta_get_ap_info(&ap);
-    if (c) *c = (call_t){ seconds, frames, dry, held_ms, mic_ms, ap.rssi };
+    esp_wifi_get_ps(&ps);
+    if (c) *c = (call_t){ seconds, frames, dry, held_ms, mic_ms, ap.rssi, ps, wall_ms };
     if (!c || helper_task_create(record_task, "link_record", 4096, c, 2, NULL) != pdPASS) {
         free(c);
         atomic_flag_clear(&s_working);

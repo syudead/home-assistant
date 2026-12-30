@@ -106,21 +106,19 @@ def main():
     d = Watcher(a.port)
     try:
         print(d.ask("version", r"@version (\S+)")[0])
-        now = d.ask("bench.stat", r"@bench \w+ in \d+ of (\d+)")
-        if int(now[1]) != len(pcm):        # 前と同じ録音なら、送り直さない
-            d.ask("bench.end", r"@bench end")
-            at = 0
-            while at < len(pcm):
-                # 返事を待ってから次を送る。送り直すと二重に入るので、送り直さない
-                quiet = len(pcm[at:]) - len(pcm[at:].lstrip(b"\xff"))
-                if at and quiet >= 1000:
-                    at += quiet
-                    m = d.ask(f"bench.zero={quiet}", r"@bench add (\d+)", tries=1)
-                else:
-                    piece = pcm[at:at + 720]
-                    at += len(piece)
-                    m = d.ask("bench.add=" + base64.b64encode(piece).decode(), r"@bench add (\d+)", tries=1)
-                assert int(m[1]) == at, "録音が欠けました"
+        d.ask("bench.end", r"@bench end")
+        at = 0
+        while at < len(pcm):
+            # 返事を待ってから次を送る。送り直すと二重に入るので、送り直さない
+            quiet = len(pcm[at:]) - len(pcm[at:].lstrip(b"\xff"))
+            if at and quiet >= 1000:
+                at += quiet
+                m = d.ask(f"bench.zero={quiet}", r"@bench add (\d+)", tries=1)
+            else:
+                piece = pcm[at:at + 720]
+                at += len(piece)
+                m = d.ask("bench.add=" + base64.b64encode(piece).decode(), r"@bench add (\d+)", tries=1)
+            assert int(m[1]) == at, "録音が欠けました"
         if a.hog:
             print(d.ask(f"bench.hog={a.hog}", r"@bench hog (.*)")[0])
         if a.tx:

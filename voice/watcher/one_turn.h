@@ -27,7 +27,10 @@
 #define ONE_TURN_NOBODY (6 * ONE_TURN_S)
 #define ONE_TURN_ANSWER (20 * ONE_TURN_S)
 #define ONE_TURN_WORK (60 * ONE_TURN_S)
-#define ONE_TURN_AFTER (15 * ONE_TURN_S / 10)        /* 返事のあと、続きの返事が来ないか */
+#define ONE_TURN_AFTER (ONE_TURN_S / 2)              /* 返事のあと、続きの返事が来ないか */
+#define ONE_TURN_TAIL_MS 1200       /* 返事の音のあとに、これだけ無音が届けば、残りの音はない */
+#define ONE_TURN_TAIL_ASKED_MS 300  /* 聞き返されたときは、早く聞き始める */
+#define ONE_TURN_STALL_MS 6000      /* 何も届かなくなったときは、これだけ待つ */
 #define ONE_TURN_AFTER_PROMISE (15 * ONE_TURN_S)     /* 「確認しますね」のあと、結果が来るまで */
 #define ONE_TURN_WHOLE (120 * ONE_TURN_S)
 
@@ -49,6 +52,7 @@ typedef struct {
     bool live;                  /* 通話がつながっている */
     bool can_hear;              /* 返事を鳴らしている間などは、マイクが閉じている */
     bool answering, working;    /* 返事の最中、頼まれたことの最中 */
+    uint32_t tail_ms, stall_ms; /* 最後の音のあとに届いた無音の長さと、最後に何か届いてからの時間 */
 } one_turn_in_t;
 
 /* caller_db: 「Hey Muse」の声の大きさ。分からなければ -100 */
@@ -155,9 +159,12 @@ static inline bool one_turn_step(one_turn_t *t, const one_turn_in_t *in)
 {
     int64_t now = in->now;
     if (in->live && !t->live_at) t->live_at = now;
-    bool over = !in->answering && t->answering;
-    t->answering = in->answering;
-    if (in->answering) {
+    /* 「返事は終わり」の知らせは、遅れている音を追い越して届くことがある */
+    uint32_t tail = one_turn_asks(t->said) ? ONE_TURN_TAIL_ASKED_MS : ONE_TURN_TAIL_MS;
+    bool answering = in->answering || (t->answering && in->tail_ms < tail && in->stall_ms < ONE_TURN_STALL_MS);
+    bool over = !answering && t->answering;
+    t->answering = answering;
+    if (answering) {
         t->phase = ONE_TURN_WAITING;
         t->since = now;
         return false;       /* 話している途中では切らない */

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,6 +31,21 @@ static inline bool update_wanted(long published, const char *running, const char
     long tries = version == published && *end == ':' ? strtol(end + 1, NULL, 10) : 0;
     *next_tries = tries + 1;
     return tries < UPDATE_TRIES;
+}
+
+/* HTTP の Date "Wed, 30 Dec 2026 17:00:44 GMT" の時刻(UTC の秒)。読めなければ 0 */
+static inline int64_t update_http_time(const char *text)
+{
+    static const char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char month[4];
+    int d, y, h, m, s;
+    if (sscanf(text, "%*3s, %d %3s %d %d:%d:%d", &d, month, &y, &h, &m, &s) != 6 || strlen(month) != 3) return 0;
+    const char *at = strstr(MONTHS, month);
+    if (!at || (at - MONTHS) % 3 || y < 2026 || y > 2199) return 0;
+    int mon = (int)(at - MONTHS) / 3 + 1;
+    int64_t years = mon <= 2 ? y - 1 : y;       /* 3月始まりの年で数える */
+    int64_t days = years * 365 + years / 4 - years / 100 + years / 400 + (153 * (mon + (mon > 2 ? -3 : 9)) + 2) / 5 + d - 1 - 719468;
+    return days * 86400 + h * 3600 + m * 60 + s;
 }
 
 /* 次の早朝までの秒数。時計が合っていなければ、丸1日 */
