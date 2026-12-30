@@ -139,3 +139,34 @@ def test_backup_then_write_then_restore(unit, tmp_path, monkeypatch):
 
     flash.restore(backup, url)
     assert unit.read_bytes()[flash.FACTORY:flash.FACTORY + flash.FACTORY_SIZE] == factory
+
+
+@pytest.mark.skipif(not shutil.which("gcc"), reason="gcc がない")
+def test_when_the_unit_updates_itself(tmp_path):
+    release = (Path(flash.__file__).parent / "release.txt").read_text()
+    number = int(release.split()[0].removeprefix("watcher-"))
+    (tmp_path / "t.c").write_text(r"""
+#include <assert.h>
+#include "update_plan.h"
+int main(int argc, char **argv) {
+    long n;
+    assert(argc == 3 && update_published(argv[1]) == atol(argv[2]));
+    assert(update_published("watcher-12 ab\n") == 12);
+    assert(!update_published("") && !update_published("404: Not Found") && !update_published("watcher-x a")
+           && !update_published("watcher-2") && !update_published("watcher--2 a"));
+    assert(update_wanted(3, "2.0.0", "", &n) && n == 1);
+    assert(!update_wanted(2, "2.0.0", "", &n) && !update_wanted(1, "2.0.0", "", &n));
+    assert(update_wanted(3, "2.0.0", "3:2", &n) && n == 3);
+    assert(!update_wanted(3, "2.0.0", "3:3", &n));       /* 3回だめなら、次の版を待つ */
+    assert(update_wanted(4, "2.0.0", "3:3", &n) && n == 1);
+    assert(update_wait_s(100) == 86400);
+    int64_t four = 1798570800;                           /* 2026-12-29 19:00 UTC */
+    assert(four % 86400 == 19 * 3600);
+    assert(update_wait_s(four) == 86400 && update_wait_s(four - 7200) == 7200 && update_wait_s(four + 60) == 86340);
+    assert(update_wait_s(four - 60) == 86460);           /* 少し早く起きても、続けて2回は見に行かない */
+}
+""")
+    program = tmp_path / "t"
+    subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-I", Path(flash.__file__).parent,
+                    tmp_path / "t.c", "-o", program], check=True)
+    subprocess.run([program, release, str(number)], check=True)

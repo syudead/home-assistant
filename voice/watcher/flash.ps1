@@ -1,4 +1,4 @@
-﻿# SenseCAP Watcher に「Hey Muse」で話せる音声端末のファームウェアを書き込む。更新もこれで行う。
+﻿# SenseCAP Watcher に「Hey Muse」で話せる音声端末のファームウェアを書き込む。その後の更新は、端末が Wi-Fi で行う。
 # 先に工場出荷時のデータを %LOCALAPPDATA%\HomeAssistantVoice\backup へ退避し、退避できなければ書き込まない。
 # SDK トークンはユーザー環境変数 MUSE_SDK_TOKEN から読み、USB で端末にだけ送る。画面や引数には出さない。
 param(
@@ -13,8 +13,8 @@ $ProgressPreference = 'SilentlyContinue'
 
 Install-Python
 Install-Once 'esptool' 'python 3.13.17 / esptool 5.4.0' { Install-Package 'esptool==5.4.0' }
-$version = 'watcher-1'
-$sha256 = 'a49b8cfc04c8a897cb99842e256a38b5636dbd04aaa469f356cd00b45d65b40a'
+# 公開中の版とそのハッシュ。端末も同じものを見て、Wi-Fi で更新する
+$version, $sha256 = (Get-Content "$PSScriptRoot\release.txt" -Raw).Trim() -split ' '
 $zip = "$root\$version.zip"
 if ($Firmware) { $zip = $Firmware }
 elseif (-not $Restore -and -not (Test-Path $zip)) {

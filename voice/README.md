@@ -23,7 +23,13 @@
 
 スクリプトは、先に端末ごとの工場出荷時のデータを `%LOCALAPPDATA%\HomeAssistantVoice\backup` に退避し、退避できなければ書き込みません。元のファームウェアでは、このデータがないと SenseCraft につながらないので、消さないでください。元に戻すときは、[Seeed のファームウェア](https://github.com/Seeed-Studio/SenseCAP-Watcher-Firmware)を書き込んでから、`flash.ps1 -Restore` で退避したデータを書き戻します。
 
-新しい版にするときも、同じスクリプトを実行します。Muse への登録と Wi-Fi の設定は残ります。
+### 更新
+
+USB でつなぐのは最初だけです。その後は、端末が Wi-Fi で自分で更新します。起動してつながったあとと、毎日の午前4時ごろに、main の [release.txt](watcher/release.txt) を1回読み、新しい版があれば再起動して入れます。通話中は始めません。Muse への登録と設定は残ります。
+
+署名かハッシュが合わなければ入れず、入れた版が Muse につながらなければ元の版に戻ります。同じ版は3回までしか試しません。
+
+新しい版を出すには、[voice-watcher.yml](../.github/workflows/voice-watcher.yml) の番号を上げて Release を作り、`release.txt` を新しい番号と `watcher.zip` のハッシュに書き換えて main に入れます。
 
 - 呼んだあと、待たずに続けて用件を話せます。通話がつながるまでの約2秒の声は、ためてから送ります。
 - Muse が話している間はマイクが閉じるので、割り込んで話せません。

@@ -1,0 +1,25 @@
+diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
+index 9195749..75f20ae 100644
+--- a/esp32/main/CMakeLists.txt
++++ b/esp32/main/CMakeLists.txt
+@@ -38,6 +38,7 @@ set(GADGET_SRCS
+     "stack_monitor.c"
+     "bug_report.c"
+     "ota.c"
++    "self_update.c"
+     "image_fetch.c"
+     "session_image.c"
+     "sound_play.c"
+diff --git a/esp32/main/app.c b/esp32/main/app.c
+index 5afe283..debc6f9 100644
+--- a/esp32/main/app.c
++++ b/esp32/main/app.c
+@@ -7512,6 +7512,8 @@ void app_run(void) {
+         ota_verify_forget();   // an update that never booted
+     }
+     xTaskCreate(ota_verify_task, "ota_verify", 4096, NULL, 4, NULL);
++    void self_update_start(void);
++    self_update_start();
+ 
+     // A setup marker that can't be read is neither set up nor unset: the boot holds the setup (boot_setup_reading()).
+     bool setup_complete = boot_setup_reading() == CONFIG_SETUP_DONE;

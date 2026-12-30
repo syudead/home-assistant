@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 env:
-  # flash.ps1 がダウンロードする版。作り直すときは番号を上げ、flash.ps1 の番号とハッシュも変える
-  RELEASE: watcher-2
+  # 作り直すときは番号を上げる。公開されたら release.txt を書き換えて main に入れると、端末が Wi-Fi で更新する
+  NUMBER: 2
   # espressif/idf:v6.0.3
   IDF_IMAGE: espressif/idf@sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
 
@@ -29,7 +29,7 @@ jobs:
         run: |
           docker pull -q "$IDF_IMAGE"
           docker run --rm -v "$PWD:/work" -w /work "$IDF_IMAGE" \
-            bash -c 'git config --global --add safe.directory "*" && bash voice/watcher/build.sh sdk out/watcher.zip' > build.log 2>&1 ||
+            bash -c 'git config --global --add safe.directory "*" && bash voice/watcher/build.sh sdk out/watcher.zip '"$NUMBER" > build.log 2>&1 ||
             { echo "::error title=build::$(tail -n 40 build.log | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
           echo "::notice title=build::$(tail -n 1 build.log) $(sha256sum out/watcher.zip | cut -d' ' -f1) $(stat -c %s out/watcher.zip)"
       - name: 通話のテスト(SDK のものに、つながる前の声のテストを足したもの)
@@ -84,7 +84,8 @@ jobs:
         with: {name: watcher, path: out}
       - name: まだなければ公開する
         run: |
+          RELEASE=watcher-$NUMBER
           gh release view "$RELEASE" >/dev/null 2>&1 && exit 0
-          gh release create "$RELEASE" out/watcher.zip --prerelease --title "SenseCAP Watcher 用の音声端末" \
-            --target "$GITHUB_SHA" --notes "voice/watcher/flash.ps1 が使うファームウェアです。[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) から作り、画面の顔だけを差し替えています。SDK トークンは入っていません。ライセンスは zip の licenses/ にあります。"
+          gh release create "$RELEASE" out/watcher.zip out/watcher.bin --prerelease --title "SenseCAP Watcher 用の音声端末" \
+            --target "$GITHUB_SHA" --notes "voice/watcher/flash.ps1 と、端末の Wi-Fi での更新が使うファームウェアです。[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) から作り、画面の顔だけを差し替えています。SDK トークンは入っていません。ライセンスは zip の licenses/ にあります。"
           echo "::notice title=release::$(sha256sum out/watcher.zip)"

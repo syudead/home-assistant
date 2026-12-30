@@ -1,26 +1,31 @@
 #!/usr/bin/env bash
 # Muse Gadget SDK から、「Hey Muse」で起動して声で返事する SenseCAP Watcher のファームウェアを作る。
-#   build.sh <SDK のフォルダ> <出力する zip>
+#   build.sh <SDK のフォルダ> <出力する zip> <番号>
+# 番号は Release の watcher-<番号> と同じ。端末は、これより大きい番号が公開されたら自分で更新する。
 # ESP-IDF v6.0.3 の環境で実行する。SDK トークンは入れない(書き込むときに端末へ送る)。
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 sdk=$(cd "$1" && pwd)
 zip=$(realpath -m "$2")
+number=$3
 cd "$sdk/esp32"
 mkdir -p components/muse/avatar
 cp "$here/face.c" components/muse/avatar/muse_pixel.c
 # 呼んでから通話がつながるまで約2秒かかり、その間の声が捨てられる。ためておいて、つながったら送る
-git -C "$sdk" apply "$here/early-words.patch"
+# Wi-Fi での更新: SDK の仕組みを、端末が自分で始める
+cp "$here/self_update.c" "$here/update_plan.h" main/
+git -C "$sdk" apply "$here/early-words.patch" "$here/self-update.patch"
 
 # ウェイクワード、声での返事、日本語の字幕
 defaults="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-sensecap-watcher"
 defaults+=";devices/sdkconfig.muse-wakeword;devices/sdkconfig.muse-sensecap-watcher-wakeword"
-defaults+=";devices/sdkconfig.muse-realtime-voice;devices/sdkconfig.muse-cjk-noto"
+defaults+=";devices/sdkconfig.muse-realtime-voice;devices/sdkconfig.muse-cjk-noto;$here/sdkconfig"
 b=build-voice
-idf.py -B $b -DIDF_TARGET=esp32s3 -DSDKCONFIG=$b/sdkconfig -DSDKCONFIG_DEFAULTS="$defaults" build
+idf.py -B $b -DPROJECT_VER="$number.0.0" -DIDF_TARGET=esp32s3 -DSDKCONFIG=$b/sdkconfig -DSDKCONFIG_DEFAULTS="$defaults" build
 
 # 依存関係で設定が黙って外れても、ビルドは通ってしまう
-for c in MUSE_WAKEWORD_ENABLE MUSE_WAKEWORD_STARTS_CALL MUSE_REALTIME_VOICE MUSE_CJK_FONT_NOTO; do
+for c in MUSE_WAKEWORD_ENABLE MUSE_WAKEWORD_STARTS_CALL MUSE_REALTIME_VOICE MUSE_CJK_FONT_NOTO \
+    HOMEHUB_OTA_ENABLED HOMEHUB_OTA_BOOT BOOTLOADER_APP_ROLLBACK_ENABLE SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT; do
     grep -qx "CONFIG_$c=y" $b/sdkconfig || { echo "CONFIG_$c が有効になっていません" >&2; exit 1; }
 done
 grep -qx 'CONFIG_GADGET_SDK_TOKEN=""' $b/sdkconfig
@@ -28,6 +33,7 @@ grep -qx 'CONFIG_GADGET_SDK_TOKEN=""' $b/sdkconfig
 ! grep -q 'happy_anim\.c' $b/*.map || { echo '配れない絵が入っています' >&2; exit 1; }
 
 mkdir -p "$(dirname "$zip")"
+cp $b/muse-gadget.bin "$(dirname "$zip")/watcher.bin"     # Wi-Fi での更新用
 python3 - "$b" "$zip" "$sdk" <<'P'
 import json, sys, zipfile
 from pathlib import Path

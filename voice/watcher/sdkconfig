@@ -1,0 +1,2 @@
+# 更新は、ほかの処理がメモリーを使う前に、専用の起動で行う
+CONFIG_HOMEHUB_OTA_BOOT=y
