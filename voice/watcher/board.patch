@@ -51,6 +51,35 @@ index 071b0a6..6e9f907 100644
      .audio_power = audio_power,
      .mic_slot = 1,              /* one mic, on the right slot */
      .poll_buttons = poll_buttons,
+diff --git a/esp32/components/muse/muse_mic_ring.h b/esp32/components/muse/muse_mic_ring.h
+index 7873ab3..6ce1d9c 100644
+--- a/esp32/components/muse/muse_mic_ring.h
++++ b/esp32/components/muse/muse_mic_ring.h
+@@ -42,8 +42,8 @@
+ extern "C" {
+ #endif
+ 
+-#define MUSE_MIC_RING_RGB 0xE53935u    /* #E53935 */
+-#define MUSE_MIC_RING_RGB565 0xE1C7u   /* the same in RGB565 */
++#define MUSE_MIC_RING_RGB 0x34C759u    /* green: red read as an error */
++#define MUSE_MIC_RING_RGB565 0x362Bu   /* the same in RGB565 */
+ 
+ /* A rectangular panel's visible corner radius (muse_board_t.corner_px; the
+  * bench console's >ring.corner=N tunes it on a board): the ring's inner edge
+diff --git a/esp32/main/app.c b/esp32/main/app.c
+index 4b3293f..d21cbc4 100644
+--- a/esp32/main/app.c
++++ b/esp32/main/app.c
+@@ -7827,7 +7827,8 @@ void app_run(void) {
+         // the idle stack leaves no 8 KB block for the muse_vm task and chat
+         // never connects (#351). On WG1200, keep ~49 KB of internal DMA RAM
+         // free unless Phone Setup is explicitly enabled.
+-#if CONFIG_MUSE_BOARD_WXM_WG1200
++        // The Watcher too: a call needs the radio and the RAM an idle stack holds.
++#if CONFIG_MUSE_BOARD_WXM_WG1200 || CONFIG_MUSE_BOARD_SENSECAP_WATCHER
+         if (muse_settings_ble_on()) {
+             start_ble_setup_server_if_needed();
+         }
 diff --git a/esp32/main/diagnostic_log.h b/esp32/main/diagnostic_log.h
 index 4cba240..931dc03 100644
 --- a/esp32/main/diagnostic_log.h

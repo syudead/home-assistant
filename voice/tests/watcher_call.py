@@ -3,7 +3,7 @@
   python watcher_call.py COM3 calls/count.wav 結果のフォルダ [--hog KB] [--tx 1/4dBm]
 
 録音をマイクの代わりに流し、スピーカーへ行くはずだった音(reply.wav)、端末の記録(log.txt)、調べた結果を残す。
-本物の Muse と話すので、録音には家電を動かす言葉を入れない。
+録音から32秒で通話を切るので、部屋に音は出ない(版7から)。本物の Muse と話すので、録音には家電を動かす言葉を入れない。
 """
 import argparse
 import base64
