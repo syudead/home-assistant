@@ -29,10 +29,25 @@ jobs:
           say en_US-lessac-medium "Hey Muse." a.wav; say en_US-amy-medium "Hey Muse." b.wav
           say en_US-lessac-medium "What time is it now?" c.wav; say en_US-amy-medium "Turn off the lights, please." d.wav
           node "$GITHUB_WORKSPACE/voice/try/test.cjs" wake.js a.wav b.wav --not c.wav d.wav
+      # 家の画面(web/static/panel/wake.js)に入れるもの。検出器を変えたら、番号を上げて、ここから取って置き換える
       - run: cp ../out/wake.js .
-      # 家の画面(web/static/panel/wake.js)に入れるもの。検出器を変えたら、ここから取って置き換える
       - uses: actions/upload-artifact@v6
-        with:
-          name: wake
-          path: wake.js
-          if-no-files-found: error
+        with: {name: wake, path: wake.js, if-no-files-found: error}
+
+  release:
+    needs: try
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE: wakeword-web-1
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {name: wake, path: out}
+      - name: まだなければ公開する
+        run: |
+          gh release view "$RELEASE" >/dev/null 2>&1 && exit 0
+          gh release create "$RELEASE" out/wake.js --prerelease --title "「Hey Muse」の検出器(ブラウザ)" \
+            --target "$GITHUB_SHA" --notes "web/static/panel/ が使う部品です。[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk)(Apache License 2.0)の検出器を、ブラウザ用に組み立てたものです。"
