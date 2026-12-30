@@ -53,6 +53,19 @@ class Watcher:
         raise SystemExit(f"返事がありません: {word[:40]}")
 
 
+def to_ulaw(v):
+    sign, v, e = (0x80 if v < 0 else 0), min(abs(v), 32635) + 132, 7
+    while e and not v & 0x80 << e:
+        e -= 1
+    return ~(sign | e << 4 | v >> e + 3 & 15) & 255
+
+
+def from_ulaw(u):
+    u = ~u & 255
+    v = (((u & 15) << 3) + 132 << (u >> 4 & 7)) - 132
+    return -v if u & 0x80 else v
+
+
 def look(pcm):
     """返事の音を20ミリ秒ごとに見て、音の区切りと、途中の短い途切れを数える。"""
     db = []
@@ -66,11 +79,11 @@ def look(pcm):
             spans[-1][1] = i
         else:
             spans.append([i, i])
-    zeros = 0       # 声の途中で、ちょうど0が10ミリ秒以上続いたところ
+    zeros = 0       # 声の途中で、ほぼ0が10ミリ秒以上続いたところ
     run = 0
     for a, b in spans:
         for v in pcm[a * 320:(b + 1) * 320]:
-            run = run + 1 if v == 0 else 0
+            run = run + 1 if abs(v) < 8 else 0
             zeros += run == 160
     rms = [sum(v * v for v in pcm[a * 320:(b + 1) * 320]) / ((b + 1 - a) * 320) for a, b in spans]
     return [[round(a * .02, 2), round((b + 1) * .02, 2)] for a, b in spans], zeros, [round((r ** .5), 0) for r in rms]
@@ -88,25 +101,26 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     with wave.open(a.wav) as w:
         assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (RATE, 1, 2)
-        pcm = w.readframes(w.getnframes())
+        n = w.getnframes()
+        pcm = bytes(to_ulaw(v) for v in struct.unpack(f"<{n}h", w.readframes(n)))
     d = Watcher(a.port)
     try:
         print(d.ask("version", r"@version (\S+)")[0])
         now = d.ask("bench.stat", r"@bench \w+ in \d+ of (\d+)")
-        if int(now[1]) != len(pcm) // 2:        # 前と同じ録音なら、送り直さない
+        if int(now[1]) != len(pcm):        # 前と同じ録音なら、送り直さない
             d.ask("bench.end", r"@bench end")
             at = 0
             while at < len(pcm):
                 # 返事を待ってから次を送る。送り直すと二重に入るので、送り直さない
-                quiet = len(pcm[at:]) - len(pcm[at:].lstrip(b"\0"))
-                if at and quiet >= 2000:
-                    at += quiet // 2 * 2
-                    m = d.ask(f"bench.zero={quiet // 2}", r"@bench add (\d+)", tries=1)
+                quiet = len(pcm[at:]) - len(pcm[at:].lstrip(b"\xff"))
+                if at and quiet >= 1000:
+                    at += quiet
+                    m = d.ask(f"bench.zero={quiet}", r"@bench add (\d+)", tries=1)
                 else:
                     piece = pcm[at:at + 720]
                     at += len(piece)
                     m = d.ask("bench.add=" + base64.b64encode(piece).decode(), r"@bench add (\d+)", tries=1)
-                assert int(m[1]) == at // 2, "録音が欠けました"
+                assert int(m[1]) == at, "録音が欠けました"
         if a.hog:
             print(d.ask(f"bench.hog={a.hog}", r"@bench hog (.*)")[0])
         if a.tx:
@@ -114,23 +128,23 @@ def main():
         print(d.ask("bench.stat", r"@bench o.*")[0])
         t0 = time.monotonic()
         d.ask("bench.run", r"@bench run", tries=1)
-        while time.monotonic() - t0 < 47:
+        while time.monotonic() - t0 < 34:
             d.lines()
         stat = d.ask("bench.stat", r"@bench (on|off) in (\d+) of \d+ out (\d+) .*")
         kept, peaks = int(stat[3]), ""
         while len(peaks) // 2 < (kept + 1023) // 1024:
             peaks += d.ask(f"bench.peaks={len(peaks) // 2}", r"@bench peaks ([0-9a-f]+)\.$")[1]
-        reply = bytearray(kept * 2)
+        reply = [0] * kept
         for i in range(0, len(peaks), 2):       # 音のあるところだけ取り出す
             if peaks[i:i + 2] in ("00", "01"):
                 continue
             at, end = i // 2 * 1024, min(kept, (i // 2 + 1) * 1024)
             while True:
                 m = d.ask(f"bench.get={at}", rf"@bench get {at} (\d+) (\S+)$")
-                piece = base64.b64decode(m[2] + "=" * (-len(m[2]) % 4))[:int(m[1]) * 2]
-                if len(piece) == int(m[1]) * 2 and len(piece) >= (end - at) * 2:
+                piece = base64.b64decode(m[2] + "=" * (-len(m[2]) % 4))[:int(m[1])]
+                if len(piece) == int(m[1]) and len(piece) >= end - at:
                     break                       # そうでなければ、記録の行と混ざっている
-            reply[at * 2:end * 2] = piece[:(end - at) * 2]
+            reply[at:end] = [from_ulaw(u) for u in piece[:end - at]]
     finally:
         if a.hog:
             d.s.write(b">bench.hog=0\n")
@@ -141,8 +155,8 @@ def main():
         (a.out / "log.txt").write_text("\n".join(d.log), encoding="utf-8")
     with wave.open(str(a.out / "reply.wav"), "wb") as w:
         w.setparams((1, 2, RATE, 0, "NONE", ""))
-        w.writeframes(reply)
-    spans, zeros, rms = look(struct.unpack(f"<{len(reply) // 2}h", reply))
+        w.writeframes(struct.pack(f"<{len(reply)}h", *reply))
+    spans, zeros, rms = look(reply)
     keep = [l for l in d.log if re.search(r"bench (heard|reply)|call|wake|Guru|abort|tunnel|session|reset", l)]
     result = {"stat": stat[0], "spans": spans, "zeros": zeros, "rms": rms}
     (a.out / "result.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")

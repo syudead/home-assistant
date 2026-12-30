@@ -1,5 +1,5 @@
 diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
-index 633eed3..7cdb7fd 100644
+index 633eed3..9d878f7 100644
 --- a/esp32/components/muse/muse_voice.c
 +++ b/esp32/components/muse/muse_voice.c
 @@ -2349,7 +2349,7 @@ void muse_voice_set_duplex_gate(bool on)
@@ -7,7 +7,7 @@ index 633eed3..7cdb7fd 100644
  /* Calls: how far the speaker runs behind a write, and how long the mic stays
   * shut after Muse's voice stops (half duplex: boards without echo cancellation). */
 -#define CALL_SPEAKER_LAG_US 120000
-+#define CALL_SPEAKER_LAG_US 180000
++#define CALL_SPEAKER_LAG_US 150000
  #define CALL_TAIL_US 300000
  #define CALL_AEC_CONVERGE_US 1000000   /* full duplex: the mic shut while the echo canceller converges on a new reply */
  #define CALL_REPLY_QUIET_US 3000000    /* hands-free: a reply whose end never comes holds this long past its last sound or word */

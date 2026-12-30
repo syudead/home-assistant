@@ -30,7 +30,9 @@ for c in MUSE_WAKEWORD_ENABLE MUSE_WAKEWORD_STARTS_CALL MUSE_REALTIME_VOICE MUSE
     HOMEHUB_OTA_ENABLED HOMEHUB_OTA_BOOT BOOTLOADER_APP_ROLLBACK_ENABLE SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT; do
     grep -qx "CONFIG_$c=y" $b/sdkconfig || { echo "CONFIG_$c が有効になっていません" >&2; exit 1; }
 done
-! grep -qx 'CONFIG_HOMEHUB_TUNNEL=y' $b/sdkconfig || { echo 'CONFIG_HOMEHUB_TUNNEL が有効です' >&2; exit 1; }
+for c in HOMEHUB_TUNNEL PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP; do
+    ! grep -qx "CONFIG_$c=y" $b/sdkconfig || { echo "CONFIG_$c が有効です" >&2; exit 1; }
+done
 grep -qx 'CONFIG_GADGET_SDK_TOKEN=""' $b/sdkconfig
 # 標準のキャラクターが入っていないこと
 ! grep -q 'happy_anim\.c' $b/*.map || { echo '配れない絵が入っています' >&2; exit 1; }

@@ -1,5 +1,5 @@
 diff --git a/esp32/components/muse/boards/board_sensecap_watcher.c b/esp32/components/muse/boards/board_sensecap_watcher.c
-index 071b0a6..e305ed2 100644
+index 071b0a6..6e9f907 100644
 --- a/esp32/components/muse/boards/board_sensecap_watcher.c
 +++ b/esp32/components/muse/boards/board_sensecap_watcher.c
 @@ -951,9 +951,9 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
@@ -9,8 +9,8 @@ index 071b0a6..e305ed2 100644
 -    /* Live reply audio: 30 ms of DMA each way, not ESP-IDF's 90 (muse_audio_dma.h). */
 -    chan_cfg.dma_desc_num = MUSE_AUDIO_DMA_LIVE_DESC;
 -    chan_cfg.dma_frame_num = MUSE_AUDIO_DMA_LIVE_FRAMES;
-+    /* ESP-IDF's 90 ms of DMA each way: with the live 30, a busy moment of the UI leaves gaps in a call's speech. */
-+    chan_cfg.dma_desc_num = MUSE_AUDIO_DMA_DEFAULT_DESC;
++    /* 60 ms of DMA each way: with the live 30, a busy moment of the UI leaves gaps in a call's speech. */
++    chan_cfg.dma_desc_num = 4;
 +    chan_cfg.dma_frame_num = MUSE_AUDIO_DMA_DEFAULT_FRAMES;
      ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &tx, &rx), TAG, "i2s channel");
  #if CONFIG_MUSE_POWER_TEST
@@ -33,13 +33,13 @@ index 071b0a6..e305ed2 100644
 +    /* At volume 100 replies were still quiet: speech made even and loud, its peaks held at -1 dBFS. */
 +    .speaker_speech_chain = true,
 +    .speaker_dsp_hpf_hz = 350,
-+    .i2s_dma_desc = MUSE_AUDIO_DMA_DEFAULT_DESC,   /* the channels as audio_init makes them */
++    .i2s_dma_desc = 4,   /* the channels as audio_init makes them */
 +    .i2s_dma_frames = MUSE_AUDIO_DMA_DEFAULT_FRAMES,
      .audio_power = audio_power,
      .mic_slot = 1,              /* one mic, on the right slot */
      .poll_buttons = poll_buttons,
 diff --git a/esp32/main/diagnostic_log.h b/esp32/main/diagnostic_log.h
-index 4cba240..724cd93 100644
+index 4cba240..931dc03 100644
 --- a/esp32/main/diagnostic_log.h
 +++ b/esp32/main/diagnostic_log.h
 @@ -24,7 +24,7 @@
@@ -47,7 +47,7 @@ index 4cba240..724cd93 100644
  #endif
  
 -#define DIAGNOSTIC_LOG_CAPACITY_BYTES (16 * 1024)
-+#define DIAGNOSTIC_LOG_CAPACITY_BYTES (64 * 1024)
++#define DIAGNOSTIC_LOG_CAPACITY_BYTES (32 * 1024)
  
  typedef struct {
      char *data;
