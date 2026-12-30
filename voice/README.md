@@ -18,7 +18,7 @@
    .\voice\watcher\flash.ps1
    ```
 
-4. Muse アプリの設定 > デバイス > 開発者モードで「Allow community devices」をオンにし、「+」から `MuseGadget-…` を追加する
+4. Muse アプリの設定 > デバイス > 開発者モードで「Allow community devices」をオンにし、「+」から `MuseGadget-…` を追加する。登録が済むと、スクリプトが待ち受けをオンにして終わる
 5. 充電器につなぎ替えて置く
 
 スクリプトは、先に端末ごとの工場出荷時のデータを `%LOCALAPPDATA%\HomeAssistantVoice\backup` に退避し、退避できなければ書き込みません。元のファームウェアでは、このデータがないと SenseCraft につながらないので、消さないでください。元に戻すときは、[Seeed のファームウェア](https://github.com/Seeed-Studio/SenseCAP-Watcher-Firmware)を書き込んでから、`flash.ps1 -Restore` で退避したデータを書き戻します。
@@ -27,7 +27,7 @@
 
 - Muse が話している間はマイクが閉じるので、割り込んで話せません。
 - 静かな状態が45秒続くか、ホイールを押すと、通話が終わります。
-- 待ち受けは、端末の Settings > Sound > Wake word で止められます。
+- 待ち受けは、端末の Settings > Sound > Wake word で切り替えられます。Muse に登録し直すとオフに戻るので、オンにし直してください。
 - ホイールを長く押している間に話すと、文字で返事をします。
 
 ファームウェアは、GitHub Actions([voice-watcher.yml](../.github/workflows/voice-watcher.yml))が作って Release に置きます。画面の顔は [face.c](watcher/face.c) です。SDK の標準のキャラクターは自由に配れないので、差し替えています。

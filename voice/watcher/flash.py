@@ -119,7 +119,10 @@ def restart(port):
         esptool(port, "read-mac", after="watchdog-reset")
 
 
-def say(port, line, wanted, refused=None, seconds=60):
+NO_ANSWER = "端末から応答がありません。上の角のホイールを長押しして電源を入れ直し、もう一度実行してください"
+
+
+def say(port, line, wanted, refused=None, seconds=60, silent=NO_ANSWER):
     """1行送り、期待する応答が来るまで3秒ごとに送り直す。"""
     console = serial.serial_for_url(port, BAUD, timeout=0.2, do_not_open=True)
     console.dtr = console.rts = False       # 制御線を動かすと、端末がリセットされる
@@ -137,7 +140,7 @@ def say(port, line, wanted, refused=None, seconds=60):
                 raise Failed(f"端末が拒否しました: {no[0]}")
     finally:
         console.close()
-    raise Failed("端末から応答がありません。上の角のホイールを長押しして電源を入れ直し、もう一度実行してください")
+    raise Failed(silent)
 
 
 def install(firmware, folder, port):
@@ -149,11 +152,16 @@ def install(firmware, folder, port):
     print("2/3 書き込んでいます。終わるまで、ケーブルを抜かないでください", flush=True)
     write_firmware(port, firmware, fresh)
     restart(port)
-    print("3/3 SDK トークンを入れて、「Hey Muse」の待ち受けを始めています", flush=True)
+    print("3/3 SDK トークンを入れています", flush=True)
     say(port, "sdk_token=" + token, r"@sdk_token ok", r"@sdk_token error \S+")
     time.sleep(3)             # トークンを保存した端末は、自分で再起動する
+    # Muse に登録した端末は、前の持ち主の設定として待ち受けをオフに戻す。登録が済んでからオンにする
+    print("書き込みました。スマートフォンの Muse アプリで、設定 > デバイス から MuseGadget-… を追加してください。\n"
+          "登録が済むと「Hey Muse」の待ち受けを始めるので、ケーブルはまだ抜かないでください(20分まで待ちます)", flush=True)
+    say(port, "status", r'"link":\{"paired":true,"state":"Online"', seconds=20 * 60,
+        silent="登録を確かめられませんでした。登録したあとで、端末の Settings > Sound > Wake word をオンにしてください")
     say(port, "wake.on", r'@wake \{"enabled":true')
-    print("書き込みました")
+    print("「Hey Muse」の待ち受けを始めました")
 
 
 def restore(folder, port):

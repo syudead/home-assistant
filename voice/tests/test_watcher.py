@@ -67,12 +67,17 @@ def test_the_token_and_the_wake_word_go_over_the_console(monkeypatch, capfd):
                     os.write(ours, b'I (1) x\r\n@wake {"enabled":true,"listening":true}\r\n')
                 elif line == b">sdk_token=" + TOKEN.encode():
                     os.write(ours, b"@sdk_token ok\r\n")
+                elif line == b">status":
+                    state = b'true,"state":"Online"' if seen.count(">status") > 1 else b'false,"state":"Unpaired"'
+                    os.write(ours, b'@status {"device":{"link":{"paired":' + state + b'}}}\r\n')
                 else:
                     os.write(ours, b"@sdk_token error invalid\r\n")
 
     threading.Thread(target=watcher, daemon=True).start()
     device = os.ttyname(theirs)
     flash.say(device, "sdk_token=" + TOKEN, r"@sdk_token ok", r"@sdk_token error \S+", 10)
+    flash.say(device, "status", r'"link":\{"paired":true,"state":"Online"', seconds=10)
+    assert seen.count(">status") == 2
     flash.say(device, "wake.on", r'@wake \{"enabled":true', None, 10)
     with pytest.raises(flash.Failed, match="拒否"):
         flash.say(device, "sdk_token=x", r"@sdk_token ok", r"@sdk_token error \S+", 10)
@@ -109,7 +114,7 @@ def test_backup_then_write_then_restore(unit, tmp_path, monkeypatch):
     factory = before[flash.FACTORY:flash.FACTORY + flash.FACTORY_SIZE]
     said = []
     monkeypatch.setattr(flash, "restart", lambda port: None)     # 模擬の端末は、書き込みモードのままにする
-    monkeypatch.setattr(flash, "say", lambda port, line, *a: said.append(line))
+    monkeypatch.setattr(flash, "say", lambda port, line, *a, **k: said.append(line))
     monkeypatch.setattr(sys, "stdin", io.StringIO(TOKEN + "\n"))
     flash.install(firmware, backup, url)
 
@@ -120,7 +125,7 @@ def test_backup_then_write_then_restore(unit, tmp_path, monkeypatch):
         for offset, name in json.loads(z.read("parts.json")):
             data, at = z.read(name), int(offset, 16)
             assert hashlib.sha256(after[at:at + len(data)]).digest() == hashlib.sha256(data).digest(), name
-    assert said == ["sdk_token=" + TOKEN, "wake.on"]
+    assert said == ["sdk_token=" + TOKEN, "status", "wake.on"]    # 登録が済んでから待ち受けを始める
     assert set(after[flash.NVS:flash.NVS + flash.NVS_SIZE]) == {0xFF}
 
     # 2回目は更新。退避したものを上書きせず、端末の設定も消さない

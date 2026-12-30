@@ -35,4 +35,3 @@ if ($Port) { $chosen = '--port', $Port }
 if ($Restore) { & $python "$PSScriptRoot\flash.py" restore $backup @chosen }
 else { Get-MuseSdkToken | & $python "$PSScriptRoot\flash.py" install $zip $backup @chosen }
 if ($LASTEXITCODE) { throw '終わりませんでした。上の案内を確かめてください' }
-if (-not $Restore) { Write-Host 'スマートフォンの Muse アプリで、設定 > デバイス から MuseGadget-… を追加してください' }
