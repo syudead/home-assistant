@@ -49,17 +49,17 @@ index 4cba240..724cd93 100644
  typedef struct {
      char *data;
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index 3959f58..dd1a663 100644
+index 3959f58..dfe9632 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
-@@ -49,6 +49,7 @@
+@@ -44,6 +44,7 @@
+ #include "muse_link.h"
  #endif
- #if CONFIG_HOMEHUB_VOICE && CONFIG_MUSE_WAKEWORD_ENABLE && !CONFIG_MUSE_ENABLED
- #include "wake_word.h"   // wake.on, wake.off and status
+ #include "token_fp.h"
 +#include "diagnostic_log.h"
+ #if CONFIG_HOMEHUB_VOICE && !CONFIG_MUSE_ENABLED
+ #include "voice.h"   // vol= (the bench volume)
  #endif
- 
- // The chip's own USB port, where it has one and the log goes to it.
 @@ -130,6 +131,15 @@ bool sdk_token_console_command(const char *line) {
      if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
  #endif

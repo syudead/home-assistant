@@ -30,7 +30,7 @@ jobs:
           docker pull -q "$IDF_IMAGE"
           docker run --rm -v "$PWD:/work" -w /work "$IDF_IMAGE" \
             bash -c 'git config --global --add safe.directory "*" && bash voice/watcher/build.sh sdk out/watcher.zip '"$NUMBER" > build.log 2>&1 ||
-            { echo "::error title=build::$(tail -n 40 build.log | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
+            { echo "::error title=build::$( (grep -E "error:|Error" build.log; tail -n 20 build.log | cut -c1-300) | tr -d '\r' | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
           echo "::notice title=build::$(tail -n 1 build.log) $(sha256sum out/watcher.zip | cut -d' ' -f1) $(stat -c %s out/watcher.zip)"
       - name: 通話のテスト(SDK のものに、つながる前の声のテストを足したもの)
         run: |
