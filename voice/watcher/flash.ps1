@@ -24,6 +24,12 @@ $backup = "$root\backup"
 [void][IO.Directory]::CreateDirectory($backup)
 if ($PrepareOnly) { Write-Host 'PREPARED'; exit 0 }
 
+if (-not $Port) {
+    # 2つあるポートの後のほう(MI_02)が書き込み先。前のほうはカメラのチップ
+    $found = @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE '%VID_1A86&PID_55D2&MI_02%'" |
+        Where-Object { $_.Name -match '\(COM\d+\)' })
+    if ($found.Count -eq 1 -and $found[0].Name -match '\((COM\d+)\)') { $Port = $Matches[1] }
+}
 $chosen = @()
 if ($Port) { $chosen = '--port', $Port }
 if ($Restore) { & $python "$PSScriptRoot\flash.py" restore $backup @chosen }
