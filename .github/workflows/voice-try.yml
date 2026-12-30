@@ -29,9 +29,10 @@ jobs:
           say en_US-lessac-medium "Hey Muse." a.wav; say en_US-amy-medium "Hey Muse." b.wav
           say en_US-lessac-medium "What time is it now?" c.wav; say en_US-amy-medium "Turn off the lights, please." d.wav
           node "$GITHUB_WORKSPACE/voice/try/test.cjs" wake.js a.wav b.wav --not c.wav d.wav
+      - run: cp ../out/wake.js .
       # 家の画面(web/static/panel/wake.js)に入れるもの。検出器を変えたら、ここから取って置き換える
       - uses: actions/upload-artifact@v6
         with:
           name: wake
-          path: ../out/wake.js
+          path: wake.js
           if-no-files-found: error
