@@ -12,7 +12,8 @@ cd "$sdk/esp32"
 mkdir -p components/muse/avatar
 cp "$here/face.c" components/muse/avatar/muse_pixel.c
 # call.patch: 呼んでから通話がつながるまでの約2秒の声をためて送る。返事の音は0.2秒ためてから鳴らす
-# board.patch: スピーカーへ送る待ち行列を深くし、返事の声を割れない範囲で大きくする。「>log」で起動後の記録を読める
+# board.patch: SDK は通信の窓を16KBに限っている。Watcher でも64KBを使えるようにする。
+#   スピーカーへ送る待ち行列を深くし、返事の声を割れない範囲で大きくする。「>log」で起動後の記録を読める
 # bench.patch: 声を出さずに USB から通話を試す(録音をマイクの代わりに流し、返事の音を取り出す)
 # Wi-Fi での更新: SDK の仕組みを、端末が自分で始める
 cp "$here/self_update.c" "$here/update_plan.h" main/
@@ -33,7 +34,8 @@ done
 for c in HOMEHUB_TUNNEL PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP; do
     ! grep -qx "CONFIG_$c=y" $b/sdkconfig || { echo "CONFIG_$c が有効です" >&2; exit 1; }
 done
-for c in LWIP_TCP_WND_DEFAULT=65535 LWIP_TCP_SND_BUF_DEFAULT=65535; do
+for c in LWIP_TCP_WND_DEFAULT=65535 LWIP_TCP_SND_BUF_DEFAULT=65535 LWIP_TCP_RECVMBOX_SIZE=64 \
+    LWIP_TCP_OOSEQ_MAX_PBUFS=12 ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=64 SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y; do
     grep -qx "CONFIG_$c" $b/sdkconfig || { echo "CONFIG_$c になっていません" >&2; exit 1; }
 done
 grep -qx 'CONFIG_GADGET_SDK_TOKEN=""' $b/sdkconfig

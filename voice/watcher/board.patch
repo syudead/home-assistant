@@ -1,3 +1,16 @@
+diff --git a/esp32/cmake/validate_config.cmake b/esp32/cmake/validate_config.cmake
+index ae4da80..284f2d0 100644
+--- a/esp32/cmake/validate_config.cmake
++++ b/esp32/cmake/validate_config.cmake
+@@ -53,7 +53,7 @@ endif()
+ if((NOT CONFIG_LWIP_TCP_SND_BUF_DEFAULT EQUAL 16384 OR
+     NOT CONFIG_LWIP_TCP_WND_DEFAULT EQUAL 16384) AND
+    NOT CONFIG_HOMEHUB_PIPELINE_BENCH AND
+-   NOT (CONFIG_IDF_TARGET_ESP32C5 AND CONFIG_SPIRAM AND CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP AND
++   NOT ((CONFIG_IDF_TARGET_ESP32C5 OR CONFIG_MUSE_BOARD_SENSECAP_WATCHER) AND CONFIG_SPIRAM AND CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP AND
+         CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS GREATER 0 AND
+         CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS LESS_EQUAL 12 AND
+         CONFIG_LWIP_TCP_SND_BUF_DEFAULT GREATER_EQUAL 16384 AND
 diff --git a/esp32/components/muse/boards/board_sensecap_watcher.c b/esp32/components/muse/boards/board_sensecap_watcher.c
 index 071b0a6..6e9f907 100644
 --- a/esp32/components/muse/boards/board_sensecap_watcher.c
