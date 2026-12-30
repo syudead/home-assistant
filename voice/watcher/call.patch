@@ -1,5 +1,5 @@
 diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
-index 633eed3..86fff47 100644
+index 633eed3..dd7e787 100644
 --- a/esp32/components/muse/muse_voice.c
 +++ b/esp32/components/muse/muse_voice.c
 @@ -2349,7 +2349,7 @@ void muse_voice_set_duplex_gate(bool on)
@@ -11,15 +11,49 @@ index 633eed3..86fff47 100644
  #define CALL_TAIL_US 300000
  #define CALL_AEC_CONVERGE_US 1000000   /* full duplex: the mic shut while the echo canceller converges on a new reply */
  #define CALL_REPLY_QUIET_US 3000000    /* hands-free: a reply whose end never comes holds this long past its last sound or word */
-@@ -2367,6 +2367,7 @@ typedef struct {
+@@ -2367,8 +2367,41 @@ typedef struct {
      muse_vc_gate_t gate;
      muse_vc_talk_t talk;   /* full duplex: a talker over Muse (muse_vc_talk_frame) */
      muse_input_event_t asked;   /* the ask (MUSE_PTT_CALL) this call answers; a press's: none (type MUSE_PTT_DOWN) */
 +    bool bench;             /* the call of a recording (muse_bench_word) */
  } call_ui_t;
  
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++#include "one_turn.h"
++#define ONE_TURN_QUIET_CHUNKS 50   /* before the call is live: this much silence after the words, no more */
++/* A hands-free call here is one errand (one_turn.h). True to hang up; *mic goes false once the caller is done, and
++ * silence goes up instead, so Muse's side hears the end of the speech over a TV. */
++static bool one_turn_chunk(one_turn_t *t, bool *mic, bool live, bool answering, bool usable, int64_t now)
++{
++    static const int16_t quiet[MUSE_AUDIO_CHUNK];
++    static int sent;
++    bool was_open = one_turn_open(t);
++    one_turn_in_t in = { .now = now, .live = live, .can_hear = *mic, .answering = answering,
++                         .working = muse_voice_call_working(),
++                         .db = *mic ? muse_audio_dbfs(s_chunk, MUSE_AUDIO_CHUNK) : -100.0f };
++    bool end = one_turn_step(t, &in);
++    if (was_open != one_turn_open(t)) {
++        sent = 0;
++        ESP_LOGI(TAG, "call: the mic %s (%s) after %lld ms; caller %.0f dB, now %.0f dB",
++                 was_open ? "shut" : "open again", was_open ? t->why : "Muse asked", (now - t->start) / 1000,
++                 (double)t->caller_db, (double)t->level);
++    }
++    if (end) ESP_LOGI(TAG, "call: hanging up (%s) after %lld ms", t->why, (now - t->start) / 1000);
++    if (!one_turn_open(t)) {
++        *mic = false;
++        if (usable && !end && !answering && (live || sent < ONE_TURN_QUIET_CHUNKS)) {
++            ++sent;
++            muse_voice_call_audio(quiet, MUSE_AUDIO_CHUNK);
++        }
++    }
++    return end;
++}
++#endif
++
  /* The ask the call the idle loop starts next answers (run_call() takes it): set just before it, none otherwise. */
-@@ -2388,6 +2389,11 @@ static void call_input(call_ui_t *c)
+ static muse_input_event_t s_call_asked = { .type = MUSE_PTT_DOWN };
+ 
+@@ -2388,6 +2421,11 @@ static void call_input(call_ui_t *c)
  {
      muse_input_event_t ev;
      if (c->input_epoch != muse_input_call_epoch()) c->hung_up = true;
@@ -31,7 +65,19 @@ index 633eed3..86fff47 100644
      while (xQueueReceive(s_queue, &ev, 0) == pdTRUE) {
          muse_state_poke();
          muse_input_clear_call_pending(ev.mark);   /* in the call now, or dropped */
-@@ -2503,7 +2509,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2485,6 +2523,11 @@ static void run_call(bool ptt, size_t waking_chunks)
+     unsigned empty_during_speech = 0, write_errors = 0;
+ #endif
+     atomic_store(&s_ptt_call, ptt);
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++    one_turn_t turn;
++    one_turn_start(&turn, esp_timer_get_time(),
++                   c.asked.type == MUSE_PTT_CALL && ev_synthetic(&c.asked) ? muse_wakeword_heard_db() : -100.0f);
++#endif
+     call_view(MUSE_VOICE_VIEW_CONNECTING);
+     muse_input_clear_call_pending(s_press_mark);
+     if (atomic_load(&s_shutdown) || c.input_epoch != muse_input_call_epoch()) {
+@@ -2503,7 +2546,7 @@ static void run_call(bool ptt, size_t waking_chunks)
      muse_wakeword_set_ptt_turn(true);   /* a call pauses the runner like a recorded turn */
      muse_state_set_level(0);
      muse_state_set_progress(0);
@@ -40,43 +86,57 @@ index 633eed3..86fff47 100644
  #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
      /* Hands-free only (#382): the mic stays open while Muse talks; NULL (no
       * AEC, or it couldn't start): half-duplex, as without it. */
-@@ -2525,7 +2531,18 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2525,7 +2568,26 @@ static void run_call(bool ptt, size_t waking_chunks)
              pre_get(i, s_chunk);
              c.awaiting |= muse_voice_call_audio(s_chunk, MUSE_AUDIO_CHUNK);
          }
 -    } else muse_voice_call_start();
 +    } else {
 +        muse_voice_call_start();
++#if CONFIG_MUSE_WAKEWORD_STARTS_CALL
 +        if (c.asked.type == MUSE_PTT_CALL && c.asked.synthetic && !duplex) {
 +            /* What was said between "Hey Muse" and this call's first read of the mic. */
 +            const int16_t *said[MUSE_WAKEWORD_BACKLOG_CHUNKS];
 +            size_t n = 0;
 +            if (muse_wakeword_take_backlog(said, MUSE_WAKEWORD_BACKLOG_CHUNKS, &n)) {
 +                for (size_t i = 0; i < n; i++) muse_voice_call_audio(said[i], MUSE_AUDIO_CHUNK);
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++                /* (the first ones may still be the wake word's end) */
++                for (size_t i = MUSE_WAKEWORD_CALL_SEED; i < n; i++) {
++                    one_turn_sound(&turn, turn.start - (int64_t)(n - i) * 20000, muse_audio_dbfs(said[i], MUSE_AUDIO_CHUNK));
++                }
++#endif
 +                ESP_LOGI(TAG, "call: %u ms said before it", (unsigned)(n * MUSE_AUDIO_CHUNK * 1000 / MUSE_AUDIO_RATE));
 +            }
 +        }
++#endif
 +    }
      while (!ended) {
          call_input(&c);
          unsigned press = c.press;
-@@ -2547,6 +2564,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2547,6 +2609,10 @@ static void run_call(bool ptt, size_t waking_chunks)
                  caption_until = 0;
                  say_again_until = 0;   /* its caption replaces the hint */
                  muse_state_set_caption("\"%s\"", text);
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++                one_turn_heard(&turn, now);
++#endif
 +                if (muse_bench_on()) ESP_LOGI(TAG, "bench heard: %s", text);
                  break;
              case MUSE_VOICE_CALL_EV_REPLY_START:
              case MUSE_VOICE_CALL_EV_REPLY:
-@@ -2560,6 +2578,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2560,6 +2626,10 @@ static void run_call(bool ptt, size_t waking_chunks)
                  if (ev == MUSE_VOICE_CALL_EV_REPLY) {
                      say_again_until = 0;
                      muse_state_set_caption("%s", text);
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++                    one_turn_said(&turn, text);
++#endif
 +                    if (muse_bench_on()) ESP_LOGI(TAG, "bench reply: %s", text);
                  }
                  break;
              case MUSE_VOICE_CALL_EV_HOLD:
-@@ -2600,7 +2619,7 @@ static void run_call(bool ptt, size_t waking_chunks)
+@@ -2600,7 +2670,7 @@ static void run_call(bool ptt, size_t waking_chunks)
          }
          bool mic = captured && !c.hung_up && !c.server_hold && c.input_epoch == muse_input_call_epoch();
          if (ptt) mic = mic && capture_window && (c.held || c.release_until) && press == c.press && status.capture;
@@ -85,6 +145,29 @@ index 633eed3..86fff47 100644
  #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
                     !aec &&
  #endif
+@@ -2632,6 +2702,12 @@ static void run_call(bool ptt, size_t waking_chunks)
+                          (double)coup_db, (double)over_db, (double)MUSE_VC_TALK_OVER_DB);
+             }
+         }
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++        if (!ptt && !c.hung_up && one_turn_chunk(&turn, &mic, c.live, reply_turn || muse_vc_gate_audible(&c.gate, now),
++                                                 !c.server_hold && c.input_epoch == muse_input_call_epoch(), now)) {
++            c.hung_up = true;   /* call_input() hangs up */
++        }
++#endif
+         if (mic) mic = muse_voice_call_audio(s_chunk, MUSE_AUDIO_CHUNK);
+ #if CONFIG_MUSE_VOICE_SOFTWARE_AEC
+         /* AEC sends its cleaned frames below, so `mic` is false in this mode.
+@@ -2741,6 +2817,9 @@ static void run_call(bool ptt, size_t waking_chunks)
+             c.server_hold ? MUSE_VOICE_VIEW_THINKING :
+             ptt && c.held ? (mic ? MUSE_VOICE_VIEW_LISTENING : MUSE_VOICE_VIEW_THINKING) :
+             (speaking || speaking_hold || now < caption_until) ? MUSE_VOICE_VIEW_SPEAKING :
++#if CONFIG_MUSE_BOARD_SENSECAP_WATCHER
++            !ptt && !muse_voice_call_working() && !one_turn_open(&turn) ? MUSE_VOICE_VIEW_THINKING :
++#endif
+             !ptt ? (muse_voice_call_working() ? MUSE_VOICE_VIEW_WORKING : MUSE_VOICE_VIEW_LISTENING) :
+             c.release_until || c.awaiting || status.sending ? MUSE_VOICE_VIEW_THINKING :
+             status.working ? MUSE_VOICE_VIEW_WORKING : MUSE_VOICE_VIEW_READY;
 diff --git a/esp32/components/muse/muse_voice_call.cpp b/esp32/components/muse/muse_voice_call.cpp
 index 6d18cdb..fd84c9b 100644
 --- a/esp32/components/muse/muse_voice_call.cpp
@@ -225,24 +308,56 @@ index 6d18cdb..fd84c9b 100644
      if (v_buffering) {
          *flushed = false;
 diff --git a/esp32/components/muse/muse_wakeword_glue.c b/esp32/components/muse/muse_wakeword_glue.c
-index f257c53..9bf89dd 100644
+index f257c53..2d79b40 100644
 --- a/esp32/components/muse/muse_wakeword_glue.c
 +++ b/esp32/components/muse/muse_wakeword_glue.c
 @@ -52,6 +52,7 @@ _Static_assert(MUSE_WAKEWORD_BACKLOG_CHUNKS >= TAP_CHUNKS + 2,
                 "the recorder's backlog must cover a full tap plus the chunks read before it starts");
  _Static_assert((MUSE_WAKEWORD_BACKLOG_CHUNKS & (MUSE_WAKEWORD_BACKLOG_CHUNKS - 1)) == 0,
                 "a power of two keeps the history's slots continuous across the number wrap");
-+#define CALL_SEED_CHUNKS 15                            /* a wake is heard some 300 ms after it was said */
++#define CALL_SEED_CHUNKS MUSE_WAKEWORD_CALL_SEED                            /* a wake is heard some 300 ms after it was said */
  #define PRE_FRAMES (MUSE_AUDIO_RATE)                   /* 1 s of upload pre-roll */
  #define WAKE_TASK_STACK 8192
  #define WAKE_TASK_PRIO 5                               /* below muse_voice (6) */
-@@ -269,7 +270,12 @@ static void tick(const muse_wakeword_input_t *in)
+@@ -72,6 +73,7 @@ static muse_ww_chunk_t *s_hist_slots;
+  * the first chunk after the seed, which the recorder appends from. */
+ static atomic_uint s_seed_end;
+ static atomic_bool s_backlog_owed;
++static volatile float s_heard_db = -100.0f;
+ static uint32_t s_last_seq;    /* wake task only: the chunk being ticked */
+ static bool s_have_seq;        /* wake task only: s_last_seq is set */
+ static muse_ww_ring_t s_pre;    /* wake task only: upload pre-roll */
+@@ -191,6 +193,11 @@ bool muse_wakeword_take_backlog(const int16_t *chunks[], size_t max, size_t *cou
+     return complete;
+ }
+ 
++float muse_wakeword_heard_db(void)
++{
++    return s_heard_db;
++}
++
+ void muse_wakeword_turn_ended(void)
+ {
+     if (!s_started) {
+@@ -269,7 +276,24 @@ static void tick(const muse_wakeword_input_t *in)
          muse_wakeword_core_abort(&s_core);
          if (atomic_load(&s_disables) != s_listen_gen) {
              ESP_LOGI(TAG, "wake heard as listening was turned off: no call");
 -        } else if (muse_input_call_wake(s_listen_gen)) {
 +            return;
 +        }
++        /* How loud the caller is: the loudest 100 ms of the second that held the wake word. */
++        const int16_t *heard[50];
++        size_t n = 0;
++        bool whole;
++        n = muse_ww_history_since(&s_hist, s_last_seq + 1 - 50, heard, 50, &whole);
++        float loudest = -100.0f;
++        for (size_t i = 0; i + 5 <= n; i++) {
++            float sum = 0;
++            for (size_t k = 0; k < 5; k++) sum += muse_audio_dbfs(heard[i + k], MUSE_AUDIO_CHUNK);
++            if (sum / 5 > loudest) loudest = sum / 5;
++        }
++        s_heard_db = loudest;
 +        /* The call's first words may be in the tap's copy already: run_call() takes them from there. */
 +        atomic_store(&s_seed_end, s_last_seq + 1 - CALL_SEED_CHUNKS);
 +        atomic_store(&s_backlog_owed, true);
@@ -251,18 +366,42 @@ index f257c53..9bf89dd 100644
          } else {
              ESP_LOGI(TAG, "wake heard (runner=%s), no call (locked, or the input queue is full)",
 diff --git a/esp32/components/muse/muse_wakeword_glue.h b/esp32/components/muse/muse_wakeword_glue.h
-index 7392e47..3f06b70 100644
+index 7392e47..bf060fb 100644
 --- a/esp32/components/muse/muse_wakeword_glue.h
 +++ b/esp32/components/muse/muse_wakeword_glue.h
-@@ -94,7 +94,7 @@ void muse_wakeword_set_ptt_turn(bool active);
+@@ -94,7 +94,10 @@ void muse_wakeword_set_ptt_turn(bool active);
   * copy, valid until the next tap; *count says how many (0 once taken).
   * Returns false if some of them were already overwritten (sustained
   * overload): the note can't be continuous, so the turn must end unsent. */
 -#define MUSE_WAKEWORD_BACKLOG_CHUNKS 32   /* the 25-chunk tap plus the few read before record(); a power of two */
 +#define MUSE_WAKEWORD_BACKLOG_CHUNKS 64   /* the 25-chunk tap plus the few read before record(); a power of two */
++#define MUSE_WAKEWORD_CALL_SEED 15   /* a call's backlog starts this many chunks back: a wake is heard some 300 ms after it was said */
++/* How loud the last wake word was said, in dBFS (100 ms at its loudest); -100 before any. */
++float muse_wakeword_heard_db(void);
  bool muse_wakeword_take_backlog(const int16_t *chunks[], size_t max, size_t *count);
  
  /* muse_voice ended a hands-free turn by itself (its 15 s cap, a failure,
+diff --git a/esp32/tests/muse_ptt_voice_harness.c b/esp32/tests/muse_ptt_voice_harness.c
+index 40594bf..d3ba216 100644
+--- a/esp32/tests/muse_ptt_voice_harness.c
++++ b/esp32/tests/muse_ptt_voice_harness.c
+@@ -46,6 +46,7 @@ static void voice_logi(const char *fmt, ...)
+ }
+ #undef ESP_LOGI
+ #define ESP_LOGI(tag, ...) ((void)(tag), voice_logi(__VA_ARGS__))
++float muse_wakeword_heard_db(void);
+ #include "muse_voice.c"
+ #undef ESP_LOGI
+ #define ESP_LOGI(...) ((void)0)
+@@ -485,6 +486,8 @@ void muse_voice_call_end(void) {
+     ++ends; need_end=true; held=false;
+ }
+ bool muse_voice_call_working(void) { return working; }
++bool muse_bench_on(void) { return false; }   /* no recording stands in for the mic */
++float muse_wakeword_heard_db(void) { return -100.0f; }
+ /* Hands-free: Muse's reply over (muse_voice_call.cpp: its end, every sample and word out); true before any reply. */
+ static bool reply_over = true;
+ bool muse_voice_call_reply_done(void) { return reply_over; }
 diff --git a/esp32/tests/muse_voice_call_harness.cpp b/esp32/tests/muse_voice_call_harness.cpp
 index 4c4d763..fb3a107 100644
 --- a/esp32/tests/muse_voice_call_harness.cpp
@@ -327,6 +466,18 @@ index 4c4d763..fb3a107 100644
      int which = atoi(argv[1]);
      if (which < 0 || which >= (int)(sizeof(cases) / sizeof(cases[0]))) {
          return 2;
+diff --git a/esp32/tests/muse_wakeword_glue_harness.c b/esp32/tests/muse_wakeword_glue_harness.c
+index a49ef86..1f63394 100644
+--- a/esp32/tests/muse_wakeword_glue_harness.c
++++ b/esp32/tests/muse_wakeword_glue_harness.c
+@@ -24,6 +24,7 @@
+ #include <string.h>
+ 
+ #include <muse_wakeword_glue_fakes.h>   /* the staged copy the stub headers include (test_muse_wakeword.py) */
++static inline float muse_audio_dbfs(const int16_t *pcm, size_t frames) { (void)pcm; (void)frames; return -30.0f; }
+ #include "muse_wakeword_glue.c"
+ 
+ /* The input queue: what the glue posted (a hands-free note's synthetic edges). */
 diff --git a/esp32/tests/test_muse_voice_call.py b/esp32/tests/test_muse_voice_call.py
 index 060073c..b1b68d4 100644
 --- a/esp32/tests/test_muse_voice_call.py

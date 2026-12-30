@@ -80,6 +80,21 @@ index 4b3293f..d21cbc4 100644
          if (muse_settings_ble_on()) {
              start_ble_setup_server_if_needed();
          }
+diff --git a/esp32/main/diagnostic_log.c b/esp32/main/diagnostic_log.c
+index d06df5f..3a64bfd 100644
+--- a/esp32/main/diagnostic_log.c
++++ b/esp32/main/diagnostic_log.c
+@@ -49,6 +49,10 @@ static bool should_capture_record(const char *record) {
+     if (strncmp(tag, "link.", 5) == 0) {
+         return strncmp(tag, "link.heartbeat:", 15) != 0;
+     }
++    // Calls, too: their timing and how they ended (>log). What was said is never logged outside a bench run.
++    if (!strncmp(tag, "muse_call:", 10) || !strncmp(tag, "muse_voice:", 11) || !strncmp(tag, "link_record:", 12)) {
++        return true;
++    }
+     // These shared device-auth components used link.* tags before the SDK
+     // split. Keep their operational failures in support reports without
+     // admitting arbitrary library logs (which may contain credentials/URLs).
 diff --git a/esp32/main/diagnostic_log.h b/esp32/main/diagnostic_log.h
 index 4cba240..931dc03 100644
 --- a/esp32/main/diagnostic_log.h

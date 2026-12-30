@@ -170,3 +170,79 @@ int main(int argc, char **argv) {
     subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-I", Path(flash.__file__).parent,
                     tmp_path / "t.c", "-o", program], check=True)
     subprocess.run([program, release, str(number)], check=True)
+
+
+def test_one_turn(tmp_path):
+    """1つの用件で通話が終わる。テレビの音が続いていても、終わらないことはない"""
+    (tmp_path / "t.c").write_text(r"""
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "one_turn.h"
+#define S ONE_TURN_S
+typedef struct { double say, answer, answer_end, live, work_end; float me, tv; const char *said; double heard; } scene_t;
+static double shut, cut;
+/* 0秒に呼んだあとの部屋。声とテレビは、音節ごとに大きさが揺れる */
+static const char *play(scene_t s) {
+    one_turn_t t;
+    one_turn_start(&t, 0, -20);
+    shut = cut = -1;
+    bool heard = false;
+    for (int i = 0; i < 200 * 50; i++) {
+        double at = i / 50.0;
+        float me = at < s.say ? s.me - 8 + 8 * fabs(sin(at * 9)) : -80, tv = s.tv - 10 + 10 * fabs(sin(at * 7 + 1));
+        bool answering = at >= s.answer && at < s.answer_end;
+        if (answering && s.said) one_turn_said(&t, s.said), s.said = NULL;
+        if (s.heard && !heard && at >= s.heard) one_turn_heard(&t, i * S / 50), heard = true;
+        one_turn_in_t in = { .now = i * S / 50, .db = me > tv ? me : tv, .live = at >= s.live, .can_hear = !answering,
+                             .answering = answering, .working = at >= s.answer_end && at < s.work_end };
+        bool end = one_turn_step(&t, &in);
+        if (shut < 0 && !one_turn_open(&t)) shut = at;
+        if (end) { cut = at; return t.why; }
+    }
+    return "never";
+}
+#define IS(a, b) do { const char *w = (a); if (strcmp(w, b)) { printf("%d: %s, not %s (shut %.1f cut %.1f)\n", __LINE__, w, b, shut, cut); return 1; } } while (0)
+#define NEAR(a, b, d) do { if (fabs((a) - (b)) > (d)) { printf("%d: %.1f, not %.1f\n", __LINE__, (double)(a), (double)(b)); return 1; } } while (0)
+int main(void) {
+    /* 静かな部屋: 話し終わって約1.2秒で閉じ、返事のあと1.5秒で切る */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -70, .said = "消しました。" }), "answered");
+    NEAR(shut, 4.3, 0.4); NEAR(cut, 9.5, 0.1);
+    /* 呼んだ声より 16dB 小さいテレビは、同じに終わる */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -36, .said = "消しました。" }), "answered");
+    NEAR(shut, 4.3, 0.4); NEAR(cut, 9.5, 0.1);
+    /* 声と同じ大きさのテレビ: 10秒で閉じる */
+    IS(play((scene_t){ .say = 3, .answer = 12, .answer_end = 14, .live = 2, .me = -22, .tv = -20, .said = "消しました。" }), "answered");
+    NEAR(shut, 10, 0.3); NEAR(cut, 15.5, 0.1);
+    /* 返事がなくても、テレビだけが鳴り続けていても終わる */
+    IS(play((scene_t){ .say = 3, .answer = 999, .live = 2, .me = -22, .tv = -20 }), "no answer");
+    NEAR(cut, 30, 0.5);
+    IS(play((scene_t){ .answer = 999, .live = 2, .tv = -40 }), "nobody spoke");
+    NEAR(cut, 8, 0.1);
+    /* 聞き返されたら、もう一度聞く。答えなければ切る */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -36, .said = "どの部屋の電気ですか？" }), "nobody spoke");
+    NEAR(cut, 14, 0.1);
+    /* 操作の途中では切らない */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 6, .live = 2, .me = -22, .tv = -36, .said = "確認しますね。", .work_end = 40 }), "answered");
+    NEAR(cut, 55, 0.2);
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 6, .live = 2, .me = -22, .tv = -36, .said = "はい。", .work_end = 500 }), "too long");
+    NEAR(cut, 120, 0.1);
+    /* 長い返事の途中では切らない */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 150, .live = 2, .me = -22, .tv = -36, .said = "以上です。" }), "too long");
+    NEAR(cut, 150, 0.1);
+    /* 遠くて小さい声でも、Muse が聞き取れば待つ */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -34, .tv = -70, .said = "はい。", .heard = 4 }), "answered");
+    assert(one_turn_asks("どうしますか。") && one_turn_asks("つけましょうか?") && one_turn_asks("部屋を教えてください。"));
+    assert(!one_turn_asks("つけました。") && !one_turn_asks("") && one_turn_promises("少々お待ちください。") && !one_turn_promises("消しました"));
+    one_turn_t t; one_turn_start(&t, 0, -100);
+    for (int i = 0; i < 50; i++) one_turn_said(&t, "長い返事の一部、");
+    one_turn_said(&t, "いいですか？");
+    assert(one_turn_asks(t.said) && strlen(t.said) == sizeof(t.said) - 1);
+}
+""")
+    program = tmp_path / "t"
+    subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-I", Path(flash.__file__).parent,
+                    tmp_path / "t.c", "-o", program, "-lm"], check=True)
+    ran = subprocess.run([program], capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stdout + ran.stderr
