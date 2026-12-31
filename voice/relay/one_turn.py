@@ -10,8 +10,9 @@ SPOKE = 10               # 20ms の音がこれだけあれば、何か言った
 PAUSE = 1.2
 HEARD_PAUSE = 0.3        # Muse が聞き取った文を返したあと
 LISTEN = 10.0
+ASKED_LISTEN = 6.0       # Muse が聞き返したあと
 NOBODY = 6.0
-ANSWER = 20.0
+ANSWER = 12.0
 WORK = 60.0
 AFTER = 0.5              # 返事のあと、続きの返事が来ないか
 AFTER_PROMISE = 15.0     # 「確認しますね」のあと、結果が来るまで
@@ -48,7 +49,7 @@ class OneTurn:
         self.caller_db = caller_db if self.known else FLOOR_DB + BELOW_DB
         self.level = -100.0
         self.phase = LISTENING
-        self.spoke = self.answering = False
+        self.spoke = self.answering = self.asked = False
         self.loud = 0
         self.loud_at = self.spoke_at = 0.0
         self.live_at = None
@@ -105,6 +106,7 @@ class OneTurn:
             self.phase, self.since = ANSWERED, now
             if not working and asks(self.said):
                 self._listen(now)
+                self.asked = True
                 self.said = ""
         if now - self.start >= WHOLE:
             self.why = "too long"
@@ -113,7 +115,7 @@ class OneTurn:
             if self.spoke:
                 if now - self.loud_at >= PAUSE:
                     self._close(now, "pause")
-                elif now - self.spoke_at >= LISTEN:
+                elif now - self.spoke_at >= (ASKED_LISTEN if self.asked else LISTEN):
                     self._close(now, "limit")
                 return False
             # つながる前に黙って待っていた人のために、つながってから数える
