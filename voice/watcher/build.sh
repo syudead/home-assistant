@@ -12,7 +12,8 @@ cd "$sdk/esp32"
 mkdir -p components/muse/avatar
 cp "$here/face.c" components/muse/avatar/muse_pixel.c
 # one_turn.h: 1回呼んだら1つの用件で通話を終える。テレビの音が続いていても終わる
-cp "$here/one_turn.h" components/muse/
+# quiet_wake.h: 離れた所からの「Hey Muse」に気づく
+cp "$here/one_turn.h" "$here/quiet_wake.h" components/muse/
 # call.patch: 呼んでから通話がつながるまでの約2秒の声をためて送る。返事の音は0.2秒ためてから鳴らす
 # board.patch: SDK は通信の窓を16KBに限っている。Watcher でも64KBを使えるようにする。登録済みなら BLE を動かさない(約40KBと電波を使う)。
 #   マイクが開いている印の輪は、エラーに見える赤から緑にする。

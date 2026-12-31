@@ -457,10 +457,18 @@ index 6d1f35f..197c2d8 100644
  void muse_voice_call_set_page(size_t bytes);
  
 diff --git a/esp32/components/muse/muse_wakeword_glue.c b/esp32/components/muse/muse_wakeword_glue.c
-index f257c53..2d75820 100644
+index f257c53..8565540 100644
 --- a/esp32/components/muse/muse_wakeword_glue.c
 +++ b/esp32/components/muse/muse_wakeword_glue.c
-@@ -52,6 +52,7 @@ _Static_assert(MUSE_WAKEWORD_BACKLOG_CHUNKS >= TAP_CHUNKS + 2,
+@@ -42,6 +42,7 @@
+ #include "muse_voice.h"
+ #include "muse_wakeword.h"
+ #include "ww_runner.h"
++#include "quiet_wake.h"
+ 
+ static const char *TAG = "muse_wake";
+ 
+@@ -52,6 +53,7 @@ _Static_assert(MUSE_WAKEWORD_BACKLOG_CHUNKS >= TAP_CHUNKS + 2,
                 "the recorder's backlog must cover a full tap plus the chunks read before it starts");
  _Static_assert((MUSE_WAKEWORD_BACKLOG_CHUNKS & (MUSE_WAKEWORD_BACKLOG_CHUNKS - 1)) == 0,
                 "a power of two keeps the history's slots continuous across the number wrap");
@@ -468,15 +476,16 @@ index f257c53..2d75820 100644
  #define PRE_FRAMES (MUSE_AUDIO_RATE)                   /* 1 s of upload pre-roll */
  #define WAKE_TASK_STACK 8192
  #define WAKE_TASK_PRIO 5                               /* below muse_voice (6) */
-@@ -72,6 +73,7 @@ static muse_ww_chunk_t *s_hist_slots;
+@@ -72,6 +74,8 @@ static muse_ww_chunk_t *s_hist_slots;
   * the first chunk after the seed, which the recorder appends from. */
  static atomic_uint s_seed_end;
  static atomic_bool s_backlog_owed;
 +static volatile float s_heard_db = -100.0f;
++static quiet_wake_t s_quiet;    /* wake task only: a "Hey Muse" from further away */
  static uint32_t s_last_seq;    /* wake task only: the chunk being ticked */
  static bool s_have_seq;        /* wake task only: s_last_seq is set */
  static muse_ww_ring_t s_pre;    /* wake task only: upload pre-roll */
-@@ -191,6 +193,11 @@ bool muse_wakeword_take_backlog(const int16_t *chunks[], size_t max, size_t *cou
+@@ -191,6 +195,11 @@ bool muse_wakeword_take_backlog(const int16_t *chunks[], size_t max, size_t *cou
      return complete;
  }
  
@@ -488,7 +497,7 @@ index f257c53..2d75820 100644
  void muse_wakeword_turn_ended(void)
  {
      if (!s_started) {
-@@ -267,9 +274,29 @@ static void tick(const muse_wakeword_input_t *in)
+@@ -267,9 +276,29 @@ static void tick(const muse_wakeword_input_t *in)
           * since. Nothing falls back to a note: a locked gadget opens its keypad ("Unlock to call") and starts
           * neither, and a disable already in asks for nothing. */
          muse_wakeword_core_abort(&s_core);
@@ -519,20 +528,46 @@ index f257c53..2d75820 100644
              ESP_LOGI(TAG, "wake heard (runner=%s), asking for a hands-free call", muse_wakeword_runner_kind());
          } else {
              ESP_LOGI(TAG, "wake heard (runner=%s), no call (locked, or the input queue is full)",
-@@ -484,6 +511,12 @@ static void wake_task(void *arg)
+@@ -434,6 +463,16 @@ static muse_wakeword_input_t next_input(const int16_t *pcm)
+         .enabled = s_applied_enabled,
+     };
+     in.event = ww_runner_feed(s_runner, pcm, MUSE_AUDIO_CHUNK);
++    if (!in.enabled || in.playback) {
++        quiet_wake_reset(&s_quiet);
++    } else {
++        bool heard = in.event == WW_EVENT_WAKE;
++        bool wake = quiet_wake_step(&s_quiet, muse_audio_dbfs(pcm, MUSE_AUDIO_CHUNK), heard);
++        if (wake && !heard) {
++            ESP_LOGI(TAG, "quiet wake: score %.2f, %.0f dB over the room", s_quiet.mean, s_quiet.rise);
++        }
++        if (wake != heard) in.event = wake ? WW_EVENT_WAKE : WW_EVENT_NONE;
++    }
+     return in;
+ }
+ 
+@@ -472,6 +511,7 @@ static void wake_task(void *arg)
+                 muse_state_set_caption("%s", "");   /* the wake's prompt, as when no speech follows */
+             }
+             ww_runner_reset(s_runner);   /* nor the model's history */
++            quiet_wake_reset(&s_quiet);
+         }
+         s_have_seq = true;
+         if (!s_applied_playback && !s_applied_ptt_turn) {
+@@ -484,6 +524,13 @@ static void wake_task(void *arg)
      }
  }
  
 +static void on_score(void *ctx, float probability)
 +{
 +    (void)ctx;
++    quiet_wake_score(&s_quiet, probability);
 +    muse_bench_score(probability);
 +}
 +
  esp_err_t muse_wakeword_init(QueueHandle_t queue)
  {
      if (s_started) {
-@@ -523,6 +556,7 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
+@@ -523,6 +570,7 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
          ESP_LOGE(TAG, "no memory for wake word");
          return ESP_ERR_NO_MEM;
      }
@@ -699,3 +734,26 @@ index 060073c..b1b68d4 100644
      def test_ptt_start_buffer_overflow_is_reported_not_silent(self):
          self.run_case('ptt_overflow')
  
+diff --git a/esp32/tests/test_muse_wakeword.py b/esp32/tests/test_muse_wakeword.py
+index 2b148f3..b7d7a5d 100644
+--- a/esp32/tests/test_muse_wakeword.py
++++ b/esp32/tests/test_muse_wakeword.py
+@@ -1248,7 +1248,8 @@ class WakeWordCallGlue(unittest.TestCase):
+             stage = Path(cls.tmp.name) / f'call{call}'
+             stage.mkdir()
+             # The glue and the headers it shares with the input task, byte for byte; the rest are the fakes.
+-            for name in ('muse_wakeword_glue.c', 'muse_wakeword_glue.h', 'muse_input.h', 'muse_press_order.h'):
++            for name in ('muse_wakeword_glue.c', 'muse_wakeword_glue.h', 'muse_input.h', 'muse_press_order.h',
++                         'quiet_wake.h'):
+                 shutil.copyfile(muse / name, stage / name)
+             shutil.copyfile(ROOT / 'tests/muse_wakeword_glue_fakes.h', stage / 'muse_wakeword_glue_fakes.h')
+             for name in cls.STUBS:
+@@ -1263,7 +1264,7 @@ class WakeWordCallGlue(unittest.TestCase):
+                 [*cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', *SANITIZE,
+                  '-include', str(ROOT / 'tests/host_compat.h'), '-I', str(stage), '-I', str(WW / 'include'),
+                  str(ROOT / 'tests/muse_wakeword_glue_harness.c'), str(WW / 'muse_wakeword_core.c'),
+-                 '-o', str(binary)], capture_output=True, text=True)
++                 '-lm', '-o', str(binary)], capture_output=True, text=True)
+             if result.returncode:
+                 raise AssertionError(result.stdout + result.stderr)
+             cls.binaries[call] = binary
