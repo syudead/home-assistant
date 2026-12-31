@@ -1,7 +1,8 @@
 #!/bin/sh
 # QNAP で home-assistant を入れるか、新しい版に更新する。deploy-qnap.ps1 が NAS に送り、管理者権限で実行する。
-# 使い方: sh deploy-qnap.sh <compose.yaml> <update-qnap.sh> <トークンのファイル> [<identity.json> <pairing.json> <sdk_token>]
+# 使い方: sh deploy-qnap.sh <compose.yaml> <update-qnap.sh> <トークンのファイル> [<identity.json> <pairing.json> <sdk_token> [<アドレス>]]
 # 後ろの3つは、iPad の声の中継を Muse に登録したもの。1度渡せば NAS に残るので、次からは要らない。
+# アドレスは、リバースプロキシ越しに開くときのもの。これも NAS に残る。
 set -eu
 PATH=$PATH:/sbin:/usr/sbin
 compose=$1
@@ -46,10 +47,13 @@ if [ -n "$with_voice" ]; then
     esac
 fi
 
+site=${7:-}
+[ -n "$site" ] || site=$(sed -n 's/^SITE=//p' "$dir/.env" 2>/dev/null || true)
 (
     umask 077
     printf 'NATURE_REMO_TOKEN=%s\n' "$(cat "$token")"
     [ -z "$with_voice" ] || printf 'COMPOSE_PROFILES=voice\nVOICE_RELAY=http://voice:8765\n'
+    [ -z "$site" ] || printf 'SITE=%s\n' "$site"
 ) > "$dir/.env.new"
 chmod 600 "$dir/.env.new"
 mv "$dir/.env.new" "$dir/.env"
@@ -108,31 +112,6 @@ while :; do
     sleep 2
 done
 
-# iPad のブラウザは、HTTPS で開いた画面でしかマイクを使えない。Tailscale に証明書を取らせて、同じ画面を HTTPS でも出す。
-# tailnet で HTTPS がまだ使えないときは、有効にするための URL が出る。そこで許可されるまで、5分まで待つ。
-ts() { "$docker" compose exec -T tailscale "$@"; }
-if [ -n "$with_voice" ] && [ "$state" = Running ]; then
-    out=/tmp/home-assistant-serve.$$
-    ts timeout 300 tailscale --socket=/tmp/tailscaled.sock serve --bg 8123 > "$out" 2>&1 < /dev/null &
-    serving=$!
-    shown=
-    while kill -0 $serving 2>/dev/null; do
-        url=$(grep -o 'https://login\.tailscale\.com/[^ ]*' "$out" | head -n 1 || true)
-        if [ -n "$url" ] && [ -z "$shown" ]; then
-            echo "HTTPS_ENABLE: $url"
-            shown=1
-        fi
-        sleep 1
-    done
-    if wait $serving; then
-        name=$(ts tailscale --socket=/tmp/tailscaled.sock status --json | sed -n 's/^ *"DNSName": "\(.*\)\.",*$/\1/p' | head -n 1)
-        echo "HTTPS_OK: https://$name/panel/"
-    else
-        echo "HTTPS_ERROR: $(tail -n 3 "$out")"
-    fi
-    rm -f "$out"
-fi
-
 if [ -n "$with_voice" ]; then
     i=0
     while [ $i -lt 30 ] && [ -z "$("$docker" compose exec -T voice sh -c 'cat /proc/net/tcp | grep -i ":223D .* 0A "' 2>/dev/null)" ]; do
@@ -141,4 +120,5 @@ if [ -n "$with_voice" ]; then
     done
     [ $i -lt 30 ] && echo "VOICE_OK" || echo "VOICE_ERROR: 声の中継が起動しません。docker compose logs voice を確かめてください"
 fi
+[ -z "$site" ] || echo "SITE_OK: $site"
 echo "DEPLOY_OK"

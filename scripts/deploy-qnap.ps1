@@ -3,6 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Nas,
     [string]$User,
+    [ValidatePattern('^https://[A-Za-z0-9.-]+(:\d+)?/?$')]
+    [string]$Site,    # LAN の HTTPS のリバースプロキシ越しに開くときのアドレス。1度渡せば NAS に残る
     [switch]$Voice,   # iPad の画面で「Hey Muse」を使えるようにする。初回だけ、Muse アプリへの登録もする
     [switch]$Pair,    # Muse アプリで端末を消したときなどに、登録をやり直す
     [string]$Log = "$env:TEMP\deploy-qnap.log"
@@ -14,6 +16,7 @@ if ($Voice -and $PSVersionTable.PSVersion.Major -gt 5) {
     $forward = @('-Nas', $Nas, '-Voice', '-Log', $Log)
     if ($User) { $forward += '-User', $User }
     if ($Pair) { $forward += '-Pair' }
+    if ($Site) { $forward += '-Site', $Site }
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @forward
     exit $LASTEXITCODE
 }
@@ -69,7 +72,8 @@ $opt = '-o', 'StrictHostKeyChecking=accept-new'
 # 先頭の空行は、PowerShell が BOM を付けた場合に備えたもの(1行目は捨てる)
 $receive = "umask 077 && mkdir $tmp && cd $tmp && tr -d '\r' | awk -v m=$mark 'BEGIN{f=1} NR==1{next} `$0==m{f++;next} {print > (f)}'"
 # Tee-Object は行単位で表示するので、改行のない sudo の案内は見えない。代わりに1行出しておく
-$run = "s=; [ `$(id -u) = 0 ] || { s=sudo; echo 'NAS password again (for sudo):'; }; `$s sh $tmp/2 $tmp/1 $tmp/3 $tmp/4 $tmp/5 $tmp/6 $tmp/7; r=`$?; rm -f $tmp/[1-7]; rmdir $tmp; exit `$r"
+$address = if ($Site) { $Site.TrimEnd('/') }
+$run = "s=; [ `$(id -u) = 0 ] || { s=sudo; echo 'NAS password again (for sudo):'; }; `$s sh $tmp/2 $tmp/1 $tmp/3 $tmp/4 $tmp/5 $tmp/6 $tmp/7 $address; r=`$?; rm -f $tmp/[1-7]; rmdir $tmp; exit `$r"
 
 Write-Host 'NAS のパスワードを入力してください(2〜3回聞かれます。入力中は何も表示されません)'
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -83,8 +87,4 @@ if ($pairing) {
     Remove-Item $panelState -Recurse -Force
 }
 Write-Host "http://${Nas}:8123/ で開けます"
-if ($Voice) {
-    $result = Get-Content $Log -Raw
-    if ($result -match 'HTTPS_OK: (\S+)') { Write-Host "iPad では $($Matches[1]) を開いてください" }
-    else { Write-Host 'HTTPS の用意が終わっていません。上に出た URL で許可してから、もう一度実行してください' }
-}
+if ((Get-Content $Log -Raw) -match 'SITE_OK: (\S+)') { Write-Host "iPad では $($Matches[1])/panel/ を開いてください" }

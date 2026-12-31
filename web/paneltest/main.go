@@ -98,7 +98,7 @@ func main() {
 	hub := device.NewHub()
 	hub.Add("fake", "模擬", recorder{fake})
 	mux := http.NewServeMux()
-	mux.Handle("/", web.New(hub, nil, "", voice).Handler())
+	mux.Handle("/", web.New(hub, nil, "", voice, nil).Handler())
 	mux.HandleFunc("GET /sent", func(w http.ResponseWriter, _ *http.Request) { // 送られた操作を試験から見る
 		for _, s := range fake.Sends {
 			fmt.Fprintf(w, "%s %+v\n", s.ID, s.Command)

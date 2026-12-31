@@ -9,6 +9,7 @@ services:
     environment:
       NATURE_REMO_TOKEN: ${NATURE_REMO_TOKEN:?Nature Remo のトークンを設定してください}
       VOICE_RELAY: ${VOICE_RELAY:-}
+      SITE: ${SITE:-}   # リバースプロキシ越しに開くときのアドレス。例: https://home.example.com
     ports:
       - "8123:8123"
     restart: unless-stopped

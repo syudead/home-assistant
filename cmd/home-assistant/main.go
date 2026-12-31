@@ -32,13 +32,19 @@ func main() {
 			log.Fatalf("VOICE_RELAY %q が正しくありません", v)
 		}
 	}
+	var site *url.URL
+	if v := os.Getenv("SITE"); v != "" { // リバースプロキシ越しに開くときのアドレス。例: https://home.example.com
+		if site, err = url.Parse(v); err != nil || site.Host == "" {
+			log.Fatalf("SITE %q が正しくありません", v)
+		}
+	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("http://%s で起動しました", ln.Addr())
 	srv := &http.Server{
-		Handler:           web.New(hub, connections, hostname, voice).Handler(),
+		Handler:           web.New(hub, connections, hostname, voice, site).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Fatal(srv.Serve(ln))

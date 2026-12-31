@@ -77,8 +77,8 @@ Windows からは、上の手順の代わりに次のスクリプトでも入れ
 
 1. PC のユーザー環境変数 `MUSE_SDK_TOKEN` に [SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を保存し、Muse アプリの設定 > デバイス > 開発者モードで「Allow community devices」をオンにする
 2. `.\scripts\deploy-qnap.ps1 -Nas <NASのIPアドレス> -Voice` を実行し、案内が出たら Muse アプリの「+」から `MuseGadget-…` を追加する
-3. `HTTPS_ENABLE:` に続けて URL が出たら、開いて許可する。ブラウザは HTTPS の画面でしかマイクを使えないので、Tailscale に証明書を用意させる。NAS の名前が[公開の証明書の記録](https://tailscale.com/kb/1153/enabling-https)に載るが、開けるのは tailnet の端末だけ
-4. iPad に Tailscale を入れて同じアカウントでログインし、最後に出た `https://…/panel/` を Safari で開いて、共有ボタンから「ホーム画面に追加」を選ぶ
+3. ブラウザは HTTPS の画面でしかマイクを使えないので、LAN の HTTPS のリバースプロキシから、NAS の 8123 番ポートに WebSocket も含めて中継する。そのアドレスを、2 のコマンドに `-Site https://<名前>` で渡す
+4. iPad の Safari で `https://<名前>/panel/` を開き、共有ボタンから「ホーム画面に追加」を選ぶ
 5. 追加したアイコンから開き、右上のマイクを押して許可する。設定の「登録を始める」で声を登録する
 
 - 声を使えるのは、画面を開いている間だけです。画面は自動では消えません。

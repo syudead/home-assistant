@@ -23,7 +23,7 @@ func setup(*testing.T) *fixture {
 	f := &fixture{fake: devicetest.New()}
 	hub := device.NewHub()
 	hub.Add("fake", "模擬", f.fake)
-	f.h = New(hub, nil, "MyPC", nil).Handler()
+	f.h = New(hub, nil, "MyPC", nil, nil).Handler()
 	return f
 }
 
@@ -131,7 +131,7 @@ func TestConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{h: New(hub, connections, "MyPC", nil).Handler()}
+	f := &fixture{h: New(hub, connections, "MyPC", nil, nil).Handler()}
 	if code, body := f.do("GET", "/api/connections", ""); code != 200 || strings.TrimSpace(body) != "[]" {
 		t.Errorf("一覧: %d %s", code, body)
 	}
@@ -161,11 +161,29 @@ func TestVoiceProxy(t *testing.T) {
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(r.URL.Path)) }))
 	defer relay.Close()
 	address, _ := url.Parse(relay.URL)
-	f := &fixture{h: New(device.NewHub(), nil, "MyPC", address).Handler()}
+	f := &fixture{h: New(device.NewHub(), nil, "MyPC", address, nil).Handler()}
 	for origin, want := range map[string]int{"http://localhost:8123": 200, "https://evil.example": 403, "": 403, "null": 403} {
 		code, body := f.do("GET", "/api/voice", "", func(r *http.Request) { r.Header.Set("Origin", origin) })
 		if code != want || want == 200 && body != "/api/voice" {
 			t.Errorf("%q: %d %s", origin, code, body)
+		}
+	}
+	// リバースプロキシ越し。Host はそのままのことも、NAS のアドレスに変わることもある
+	site, _ := url.Parse("https://home.example.com")
+	f = &fixture{h: New(device.NewHub(), nil, "MyPC", address, site).Handler()}
+	for _, tc := range []struct {
+		host, origin string
+		want         int
+	}{
+		{"home.example.com", "https://home.example.com", 200},
+		{"192.168.1.5:8123", "https://home.example.com", 200},
+		{"192.168.1.5:8123", "http://home.example.com", 403},
+		{"192.168.1.5:8123", "https://evil.example", 403},
+		{"other.example.com", "https://home.example.com", 403},
+	} {
+		code, _ := f.do("GET", "/api/voice", "", func(r *http.Request) { r.Host = tc.host; r.Header.Set("Origin", tc.origin) })
+		if code != tc.want {
+			t.Errorf("%+v: %d", tc, code)
 		}
 	}
 	relay.Close()
