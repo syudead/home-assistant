@@ -28,9 +28,10 @@ class Muse:
 
     replies = ("暖房を23度にしました",)
 
-    def __init__(self, replies=None, delay=0.0, overtaken=False):
+    def __init__(self, replies=None, delay=0.0, overtaken=False, pause=0.0):
         self.replies = replies or self.replies
         self.delay, self.overtaken = delay, overtaken    # overtaken: 「返事は終わり」が、遅れた音を追い越す
+        self.pause = pause       # 返事の途中の無音の秒数
         self.calls = []
 
     def install(self):
@@ -70,7 +71,7 @@ class Muse:
             await say({"type": "hatch.voice.turn_started", "submission_message_id": turn, "item_id": item})
             await say({"type": "response.created", "response": {"id": rid, "submission_message_id": turn}})
             await say({"type": "response.output_audio_transcript.delta", "response_id": rid, "delta": text})
-            sound = tone(1.6)
+            sound = tone(0.8) + [bytes(FRAME * 2)] * int(self.pause * 25) + tone(0.8)
             for i, pcm in enumerate(sound):
                 if self.overtaken and i == 10:
                     await say({"type": "response.done", "response": {"id": rid, "status": "completed"}})

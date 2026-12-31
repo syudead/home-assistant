@@ -24,6 +24,8 @@ _ASKS = ("?", "？", "ですか", "ますか", "ませんか", "でしょうか"
          "教えてください", "選んでください", "言ってください", "話してください")
 _PROMISES = ("待ちください", "待ってください", "待ってね", "待って", "ますね", "みます", "確認します", "調べます", "確認中です")
 
+_UNFINISHED = ("、", ",", "を", "は", "が", "の", "に", "と", "で", "も", "から", "まで", "けど")
+
 
 def asks(text):
     return text.rstrip(_MARKS).endswith(_ASKS)
@@ -31,6 +33,12 @@ def asks(text):
 
 def promises(text):
     return text.rstrip(_MARKS).endswith(_PROMISES)
+
+
+def unfinished(text):
+    """言いかけの文か。「えーと」や「リビングの」のあとは、続きを待つ。"""
+    text = text.rstrip(_MARKS)
+    return len(text) < 5 or text.endswith(_UNFINISHED)
 
 
 class OneTurn:
@@ -75,14 +83,14 @@ class OneTurn:
         if self.loud >= SPOKE:
             self.spoke = True
 
-    def heard(self, now):
-        """Muse が、聞き取った文を返した。"""
+    def heard(self, now, text):
+        """Muse が、聞き取った文を返した。Muse はもう答え始めるので、テレビの音が続いていても閉じる。"""
         if self.phase != LISTENING:
             return
         if not self.loud:
             self.spoke_at = now
         self.spoke = True
-        if now - self.loud_at >= HEARD_PAUSE:
+        if now - self.loud_at >= HEARD_PAUSE or not unfinished(text):
             self._close(now, "heard")
 
     def step(self, now, *, live, answering, working):

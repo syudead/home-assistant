@@ -40,7 +40,7 @@ MATCH_LONGEST = SECOND * 5 // 2     # 検出のあと、これだけ聞いても
 MATCH_SURE = 0.05                   # 「Hey Muse」だけで通すときは、これだけ厳しくする
 LONGEST_WAITING = SECOND * 60       # つながるまでためておく音の上限
 AUDIBLE = 300                       # SDK と同じ、音があるとみなす大きさ
-TAIL, TAIL_ASKED, STALL = 1.2, 0.3, 6.0   # 返事の音の終わりの決め方。watcher/one_turn.h を参照
+TAIL, TAIL_ASKED, STALL, UNFINISHED = 1.5, 0.3, 6.0, 15.0   # 返事の音の終わりの決め方。watcher/one_turn.h を参照
 
 
 class Microphone:
@@ -123,7 +123,7 @@ class Call:
         self._working = self._responding = self._replying = False
         self._words = ""
         self._silence = float("inf")   # 最後に音があってから、無音がどれだけ届いたか(秒)
-        self._came = 0.0
+        self._came = self._sounded = 0.0
         self.score = None
 
     # ---- 画面から届く音 ----
@@ -187,7 +187,7 @@ class Call:
             if not self._words:
                 self.turn.said = ""
             if not self._replying:      # 言葉だけが先に届いた。音はこれから来る
-                self._replying, self._silence, self._came = True, 0.0, now
+                self._replying, self._silence, self._came, self._sounded = True, 0.0, now, now
             self._words = event.text if isinstance(event, TranscriptDone) else self._words + event.text
             self.turn.said = self._words
             self.send({"t": "said", "text": self._words})
@@ -199,6 +199,7 @@ class Call:
             self._silence = 0.0 if loud else self._silence + len(x) / RATE
             self._replying = self._replying or loud
             self._came = now
+            self._sounded = now if loud else self._sounded
         elif isinstance(event, Working):
             self._working = event.working
 
@@ -208,16 +209,20 @@ class Call:
             text = event.get("transcript")
             if isinstance(text, str) and text.strip():
                 self.send({"t": "heard", "text": text.strip()})
-                self.turn.heard(time.monotonic())
+                self.turn.heard(time.monotonic(), text)
 
     def _answering(self, now):
         if not self._replying:
             return False
-        if self._responding or self.speaker.queued_bytes > 0 and self._silence < TAIL:
+        if self.speaker.queued_bytes > 0 and self._silence < TAIL:
+            self._sounded = now
             return True
         # 「返事は終わり」の知らせは、遅れている音を追い越して届くことがある
         tail = TAIL_ASKED if asks(self._words) else TAIL
-        going = self._silence < tail and now - self._came < STALL
+        if self._responding:       # 数を数える間のように、まだ話し終えていない無音では切らない
+            going = now - self._sounded < UNFINISHED
+        else:
+            going = self._silence < tail and now - self._came < STALL
         if not going:
             self._replying = False
         return going

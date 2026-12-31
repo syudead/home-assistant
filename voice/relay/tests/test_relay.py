@@ -188,6 +188,18 @@ def test_reply_that_arrives_after_done_is_played_to_the_end(state):
     scenario(state, muse, body)
 
 
+def test_a_pause_in_the_reply_does_not_end_the_call(state):
+    """数を数える間のように、返事の途中で黙っても、最後まで鳴らす。"""
+    muse = Muse(pause=3.0)
+
+    async def body(screen, relay):
+        await screen.call(HEY, voiced(1.2) + noise(14, 20))
+        assert (await screen.until("end"))["why"] == "answered"
+        loud = np.abs(np.frombuffer(bytes(screen.audio), "<i2")) > 1000
+        assert loud.sum() / RATE > 1.3
+    scenario(state, muse, body)
+
+
 def test_nobody_spoke_and_hang_up_and_busy(state):
     muse = Muse()
 
@@ -290,6 +302,15 @@ def test_register_and_match_real_voices(state):
 def test_japanese_endings():
     assert asks("何度にしますか?") and asks("どちらですか。") and not asks("23度にしました。")
     assert promises("確認しますね。") and not promises("できました")
+
+
+def test_closes_once_understood_even_with_the_television_on():
+    for text, stays in (("電気を消して。", False), ("リビングの電気を。", True), ("えーと。", True)):
+        t = OneTurn(0.0, -20)
+        for i in range(100):
+            t.sound(i * 0.02, -20)
+        t.heard(2.0, text)
+        assert t.open == stays, text
 
 
 def test_waits_for_the_result_after_a_promise():
