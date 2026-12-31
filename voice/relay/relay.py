@@ -38,6 +38,7 @@ MATCH_BEFORE = SECOND * 13 // 10    # 声の判定に使う、検出より前の
 MATCH_STEP = SECOND // 2
 MATCH_LONGEST = SECOND * 5 // 2     # 検出のあと、これだけ聞いても登録した声と言えなければ断る
 MATCH_SURE = 0.05                   # 「Hey Muse」だけで通すときは、これだけ厳しくする
+HELD = SECOND * 5 // 2             # 何か言われるまでは送らず、これだけためておく
 LONGEST_WAITING = SECOND * 60       # つながるまでためておく音の上限
 AUDIBLE = 300                       # SDK と同じ、音があるとみなす大きさ
 TAIL, TAIL_ASKED, STALL, UNFINISHED = 1.5, 0.3, 6.0, 15.0   # 返事の音の終わりの決め方。watcher/one_turn.h を参照
@@ -48,7 +49,7 @@ class Microphone:
 
     def __init__(self):
         self._frames = collections.deque()
-        self._part = b""
+        self._part = self._held = b""
         self._more = asyncio.Event()
 
     @property
@@ -56,8 +57,12 @@ class Microphone:
         """たまっている分は、SDK が速めに送って追いつく。"""
         return len(self._frames) * FRAME
 
-    def put(self, pcm, silent=False):
-        data = self._part + (bytes(len(pcm)) if silent else pcm)
+    def put(self, pcm, silent=False, hold=False):
+        if hold:
+            self._held = (self._held + pcm)[-HELD:]
+            return
+        held, self._held = self._held, b""
+        data = self._part + (bytes(len(held) + len(pcm)) if silent else held + pcm)
         whole = len(data) // FRAME * FRAME
         self._frames.extend(data[i:i + FRAME] for i in range(0, whole, FRAME))
         self._part = data[whole:]
@@ -148,16 +153,18 @@ class Call:
             for i, value in enumerate(db):
                 self.turn.sound(now - (len(db) - 1 - i) * 0.02, float(value))
         # マイクを閉じている間は無音を送る。Muse の側も、話が終わったと分かる
-        self.mic.put(pcm, silent=not was_open)
+        self.mic.put(pcm, silent=not was_open, hold=self.turn.holds)
 
     def _start(self, now):
         db = levels_db(self._early[-SECOND:])
         smooth = np.convolve(db, np.ones(3) / 3, "valid") if len(db) >= 3 else db
-        self.turn = OneTurn(now, float(smooth.max()) if len(smooth) else None)
+        room = levels_db(self._early[:-SECOND])
+        self.turn = OneTurn(now, float(smooth.max()) if len(smooth) else -100.0,
+                            float(np.percentile(room, 80)) if len(room) else -100.0)
         seed = self._early[-SEED:]
         for i, value in enumerate(tail := levels_db(seed)):
             self.turn.sound(now - (len(tail) - i) * 0.02, float(value))
-        self.mic.put(seed)
+        self.mic.put(seed, hold=True)
 
     # ---- 登録した声か ----
 

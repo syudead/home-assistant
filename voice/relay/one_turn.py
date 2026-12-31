@@ -6,6 +6,8 @@ watcher/one_turn.h と同じ決まりを、iPad の中継で使う。考え方�
 
 BELOW_DB = 10.0          # 呼んだ人の声より、これだけ小さい音は聞かない
 FLOOR_DB = -55.0         # これより小さい音は、誰の声でもない
+ROOM_DB = 5.0            # 部屋の音より、これだけ大きくなければ声とみなさない
+TAIL_OF_WAKE = 0.25      # 気づいたあとも「Hey Muse」の終わりが残っている
 SPOKE = 10               # 20ms の音がこれだけあれば、何か言った
 PAUSE = 1.2
 HEARD_PAUSE = 0.3        # Muse が聞き取った文を返したあと
@@ -43,10 +45,14 @@ def unfinished(text):
 
 
 class OneTurn:
-    def __init__(self, now, caller_db=None):
+    def __init__(self, now, caller_db=None, room_db=-100.0):
+        """caller_db は「Hey Muse」の声、room_db はその前の部屋の音の大きさ。ボタンで始めたときは、どちらも渡さない。"""
         self.start = self.since = now
         self.known = caller_db is not None and caller_db > FLOOR_DB
         self.caller_db = caller_db if self.known else FLOOR_DB + BELOW_DB
+        # 呼んだ人の声より 10 dB 小さいところ。離れた声ではそこが部屋の音に埋もれるので、部屋の音より大きくする
+        self.voice_db = max(self.caller_db - BELOW_DB, min(room_db + ROOM_DB, self.caller_db - 3))
+        self.deaf_until = now + TAIL_OF_WAKE if caller_db is not None else now - 1
         self.level = -100.0
         self.phase = LISTENING
         self.spoke = self.answering = self.asked = False
@@ -60,6 +66,11 @@ class OneTurn:
     def open(self):
         return self.phase == LISTENING
 
+    @property
+    def holds(self):
+        """まだ何も言われていない。物音だけを送ると、Muse は話しかけられたことにしてしまうので、ためておいて送らない。"""
+        return self.open and not self.spoke
+
     def _listen(self, now):
         self.phase, self.since = LISTENING, now
         self.spoke, self.loud = False, 0
@@ -71,11 +82,12 @@ class OneTurn:
     def sound(self, at, db):
         """マイクの 20ms の大きさ。ためてあった分は、時刻をさかのぼって渡す。"""
         self.level += (db - self.level) * (0.5 if db > self.level else 0.2)
-        if self.phase != LISTENING:
+        if self.phase != LISTENING or at < self.deaf_until:
             return
         if self.level > self.caller_db and not self.known:
             self.caller_db = self.level
-        if self.level < self.caller_db - BELOW_DB:
+            self.voice_db = self.level - BELOW_DB
+        if self.level < self.voice_db:
             return
         self.loud_at = at
         self.loud += 1

@@ -206,6 +206,7 @@ def test_nobody_spoke_and_hang_up_and_busy(state):
     async def body(screen, relay):
         await screen.call(b"", noise(9, 20), wake=False)
         assert (await screen.until("end"))["why"] == "nobody spoke"
+        assert not muse.calls[0]["heard"]       # 物音は、Muse に送らない
         screen.messages.clear()
         await screen.send(t="call", wake=False)
         await screen.speak(voiced(0.6))
@@ -330,15 +331,27 @@ def test_listens_shorter_after_a_question():
     assert t.why == "no answer" and now < 21
 
 
+def test_what_counts_as_the_caller():
+    t = OneTurn(0.0, -20, -60)
+    assert t.voice_db == -30
+    assert OneTurn(0.0, -30, -38).voice_db == -33      # 離れた声は、部屋の音で決まる
+    for i in range(12):
+        t.sound(i * 0.02, -20)
+    assert t.holds and not t.loud                      # 「Hey Muse」の終わり
+    for i in range(12, 40):
+        t.sound(i * 0.02, -20)
+    assert not t.holds
+
+
 def test_waits_for_the_result_after_a_promise():
     t = OneTurn(0.0, -20)
-    for i in range(20):
+    for i in range(30):
         t.sound(i * 0.02, -20)
-    now = 0.4
+    now = 0.6
     while t.open:
         now += 0.02
         assert not t.step(now, live=True, answering=False, working=False)
-    assert t.why == "pause" and now < 1.8
+    assert t.why == "pause" and now < 2.0
     t.said = "確認しますね"
     t.step(now, live=True, answering=True, working=False)
     t.step(now + 1, live=True, answering=False, working=False)
