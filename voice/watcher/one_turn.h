@@ -25,7 +25,8 @@
 #define ONE_TURN_HEARD_PAUSE (3 * ONE_TURN_S / 10)   /* Muse が聞き取った文を返したあと */
 #define ONE_TURN_LISTEN (10 * ONE_TURN_S)
 #define ONE_TURN_NOBODY (6 * ONE_TURN_S)
-#define ONE_TURN_ANSWER (20 * ONE_TURN_S)
+#define ONE_TURN_ASKED_LISTEN (6 * ONE_TURN_S)      /* 聞き返しへの答えは短い */
+#define ONE_TURN_ANSWER (12 * ONE_TURN_S)
 #define ONE_TURN_WORK (60 * ONE_TURN_S)
 #define ONE_TURN_AFTER (ONE_TURN_S / 2)              /* 返事のあと、続きの返事が来ないか */
 #define ONE_TURN_TAIL_MS 1500       /* 返事の音のあとに、これだけ無音が届けば、残りの音はない */
@@ -40,11 +41,11 @@ typedef enum { ONE_TURN_LISTENING, ONE_TURN_WAITING, ONE_TURN_ANSWERED } one_tur
 typedef struct {
     one_turn_phase_t phase;
     float caller_db, level;     /* 呼んだ人の声の大きさ、いまの音の大きさ(約100msでならす) */
-    bool known, spoke, answering;
+    bool known, spoke, answering, asked, logged_shut;
     int loud;
     int64_t start, since, spoke_at, loud_at, live_at, sounded_at;
     char said[96];              /* 返事の終わりのほう */
-    const char *why;            /* 閉じた、または切った理由(記録用) */
+    const char *why, *shut_why; /* 切った理由と、マイクを閉じた理由(記録用) */
 } one_turn_t;
 
 typedef struct {
@@ -65,7 +66,7 @@ static inline void one_turn_start(one_turn_t *t, int64_t now, float caller_db)
     t->known = caller_db > ONE_TURN_FLOOR_DB;
     t->caller_db = t->known ? caller_db : ONE_TURN_FLOOR_DB + ONE_TURN_BELOW_DB;
     t->level = -100;
-    t->why = "";
+    t->why = t->shut_why = "answered first";
 }
 
 static inline void one_turn_listen(one_turn_t *t, int64_t now)
@@ -81,7 +82,7 @@ static inline void one_turn_close(one_turn_t *t, int64_t now, const char *why)
 {
     t->phase = ONE_TURN_WAITING;
     t->since = now;
-    t->why = why;
+    t->shut_why = why;
 }
 
 /* マイクの音の大きさ。呼びかけの直後にためた分は、時刻をさかのぼって渡す */
@@ -187,6 +188,7 @@ static inline bool one_turn_step(one_turn_t *t, const one_turn_in_t *in)
         t->since = now;
         if (!in->working && one_turn_asks(t->said)) {
             one_turn_listen(t, now);
+            t->asked = true;
             t->said[0] = '\0';
         }
     }
@@ -199,7 +201,7 @@ static inline bool one_turn_step(one_turn_t *t, const one_turn_in_t *in)
         if (in->can_hear) one_turn_sound(t, now, in->db);
         if (t->spoke) {
             if (now - t->loud_at >= ONE_TURN_PAUSE) one_turn_close(t, now, "pause");
-            else if (now - t->spoke_at >= ONE_TURN_LISTEN) one_turn_close(t, now, "limit");
+            else if (now - t->spoke_at >= (t->asked ? ONE_TURN_ASKED_LISTEN : ONE_TURN_LISTEN)) one_turn_close(t, now, "limit");
             return false;
         }
         /* つながる前に黙って待っていた人のために、つながってから数える */

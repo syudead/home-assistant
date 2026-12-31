@@ -234,7 +234,7 @@ int main(void) {
     assert(one_turn_unfinished("えーと。") && !one_turn_unfinished("今日は何曜日ですか？") && !one_turn_unfinished("エアコンつけて"));
     /* 返事がなくても、テレビだけが鳴り続けていても終わる */
     IS(play((scene_t){ .say = 3, .answer = 999, .live = 2, .me = -22, .tv = -20 }), "no answer");
-    NEAR(cut, 30, 0.5);
+    NEAR(cut, 22, 0.5);
     IS(play((scene_t){ .answer = 999, .live = 2, .tv = -40 }), "nobody spoke");
     NEAR(cut, 8, 0.1);
     /* 聞き返されたら、もう一度聞く。答えなければ切る */
