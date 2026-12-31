@@ -12,10 +12,46 @@ index ae4da80..284f2d0 100644
          CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS LESS_EQUAL 12 AND
          CONFIG_LWIP_TCP_SND_BUF_DEFAULT GREATER_EQUAL 16384 AND
 diff --git a/esp32/components/muse/boards/board_sensecap_watcher.c b/esp32/components/muse/boards/board_sensecap_watcher.c
-index 071b0a6..6e9f907 100644
+index 071b0a6..697486f 100644
 --- a/esp32/components/muse/boards/board_sensecap_watcher.c
 +++ b/esp32/components/muse/boards/board_sensecap_watcher.c
-@@ -951,9 +951,9 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
+@@ -26,6 +26,7 @@
+  * (SenseCAP-Watcher-Firmware) and xiaozhi-esp32's sensecap-watcher board.
+  */
+ #include <stdlib.h>
++#include <stdio.h>
+ #include <string.h>
+ 
+ #include "driver/i2c_master.h"
+@@ -945,15 +946,37 @@ static const audio_codec_if_t *s_ptest_dac_if, *s_ptest_adc_if;
+ static int s_ptest_adc_addr;
+ #endif
+ 
++/* >bench.regs: the mic ADC's registers as they are. >bench.reg=8,43 (hex) writes one, until the codec opens again. */
++void muse_bench_codec(int reg, int value)
++{
++    i2c_master_dev_handle_t dev = NULL;
++    uint8_t addr = i2c_master_probe(s_i2c, ES7243_ADDR, 50) == ESP_OK ? ES7243_ADDR : ES7243E_ADDR;
++    const i2c_device_config_t cfg = { .device_address = addr, .scl_speed_hz = 100000 };
++    if (i2c_master_bus_add_device(s_i2c, &cfg, &dev) != ESP_OK) return;
++    if (reg >= 0) {
++        uint8_t out[2] = { (uint8_t)reg, (uint8_t)value };
++        printf("@bench reg %02x=%02x %s\n", out[0], out[1], esp_err_to_name(i2c_master_transmit(dev, out, 2, 50)));
++    }
++    printf("@bench regs %02x:", addr);
++    for (int r = 0; r < (addr == ES7243_ADDR ? 0x10 : 0x30); r++) {
++        uint8_t at = (uint8_t)r, v = 0;
++        if (i2c_master_transmit_receive(dev, &at, 1, &v, 1, 50) == ESP_OK) printf(" %02x", v);
++        else printf(" --");
++    }
++    printf("\n");
++    fflush(stdout);
++    i2c_master_bus_rm_device(dev);
++}
++
+ /* ES8311 plays and a separate ES7243(E) ADC records, on one duplex I2S bus with MCLK. */
+ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t *mic)
+ {
      i2s_chan_handle_t tx, rx;
      i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
      chan_cfg.auto_clear = true;
@@ -28,7 +64,7 @@ index 071b0a6..6e9f907 100644
      ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &tx, &rx), TAG, "i2s channel");
  #if CONFIG_MUSE_POWER_TEST
      /* Publish ownership BEFORE init/enable: partial TX/RX failures must still
-@@ -1005,7 +1005,7 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
+@@ -1005,7 +1028,7 @@ static esp_err_t audio_init(esp_codec_dev_handle_t *spk, esp_codec_dev_handle_t
          .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
          .pa_pin = GPIO_NUM_NC,     /* the amplifier is on an expander rail */
          .use_mclk = true,
@@ -37,7 +73,7 @@ index 071b0a6..6e9f907 100644
      };
      const audio_codec_if_t *dac = es8311_codec_new(&es_cfg);
  #if CONFIG_MUSE_POWER_TEST
-@@ -2042,8 +2042,11 @@ static const muse_board_t s_board = {
+@@ -2042,8 +2065,11 @@ static const muse_board_t s_board = {
      /* set_mic_gain's 100 (ES7243E / ES7243): the tuned gain, 30 dB, until this board's
       * 30 cm speech clip check is measured; then raised to the measured ceiling. */
      .mic_gain_speech_max_db = MUSE_MIC_GAIN_TUNED,
@@ -140,7 +176,7 @@ index c2394ed..a9e2d8f 100644
                           for_bug_report ? LINK_EVENTS_CAPACITY
                                          : LINK_EVENTS_HEALTH_MAX);
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index d416774..5a565d5 100644
+index d416774..b98d83b 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
 @@ -23,6 +23,7 @@
@@ -160,7 +196,7 @@ index d416774..5a565d5 100644
  #if CONFIG_HOMEHUB_VOICE_SPEAKER && !CONFIG_MUSE_ENABLED
  #include "voice.h"   // vol= (the bench volume)
  #endif
-@@ -130,6 +133,35 @@ bool sdk_token_console_command(const char *line) {
+@@ -130,6 +133,42 @@ bool sdk_token_console_command(const char *line) {
      if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
  #endif
      if (proxy_command(line)) return true;
@@ -175,6 +211,13 @@ index d416774..5a565d5 100644
 +        link_record_download();
 +        printf("@bench dl started\n");
 +        fflush(stdout);
++        return true;
++    }
++    if (!strcmp(line, "bench.regs") || !strncmp(line, "bench.reg=", 10)) {
++        void muse_bench_codec(int reg, int value);
++        unsigned reg, value;
++        bool set = sscanf(line, "bench.reg=%x,%x", &reg, &value) == 2;
++        muse_bench_codec(set ? (int)reg : -1, set ? (int)value : 0);
 +        return true;
 +    }
 +    if (!strncmp(line, "bench.", 6)) {

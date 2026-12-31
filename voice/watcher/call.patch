@@ -457,7 +457,7 @@ index 6d1f35f..197c2d8 100644
  void muse_voice_call_set_page(size_t bytes);
  
 diff --git a/esp32/components/muse/muse_wakeword_glue.c b/esp32/components/muse/muse_wakeword_glue.c
-index f257c53..2d79b40 100644
+index f257c53..2d75820 100644
 --- a/esp32/components/muse/muse_wakeword_glue.c
 +++ b/esp32/components/muse/muse_wakeword_glue.c
 @@ -52,6 +52,7 @@ _Static_assert(MUSE_WAKEWORD_BACKLOG_CHUNKS >= TAP_CHUNKS + 2,
@@ -488,8 +488,13 @@ index f257c53..2d79b40 100644
  void muse_wakeword_turn_ended(void)
  {
      if (!s_started) {
-@@ -269,7 +276,24 @@ static void tick(const muse_wakeword_input_t *in)
+@@ -267,9 +274,29 @@ static void tick(const muse_wakeword_input_t *in)
+          * since. Nothing falls back to a note: a locked gadget opens its keypad ("Unlock to call") and starts
+          * neither, and a disable already in asks for nothing. */
          muse_wakeword_core_abort(&s_core);
++        if (muse_bench_wake()) {
++            return;
++        }
          if (atomic_load(&s_disables) != s_listen_gen) {
              ESP_LOGI(TAG, "wake heard as listening was turned off: no call");
 -        } else if (muse_input_call_wake(s_listen_gen)) {
@@ -514,6 +519,27 @@ index f257c53..2d79b40 100644
              ESP_LOGI(TAG, "wake heard (runner=%s), asking for a hands-free call", muse_wakeword_runner_kind());
          } else {
              ESP_LOGI(TAG, "wake heard (runner=%s), no call (locked, or the input queue is full)",
+@@ -484,6 +511,12 @@ static void wake_task(void *arg)
+     }
+ }
+ 
++static void on_score(void *ctx, float probability)
++{
++    (void)ctx;
++    muse_bench_score(probability);
++}
++
+ esp_err_t muse_wakeword_init(QueueHandle_t queue)
+ {
+     if (s_started) {
+@@ -523,6 +556,7 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
+         ESP_LOGE(TAG, "no memory for wake word");
+         return ESP_ERR_NO_MEM;
+     }
++    ww_runner_set_score_hook(s_runner, on_score, NULL);
+     muse_ww_ring_init(&s_pre, pre_storage, PRE_FRAMES);
+     muse_ww_history_init(&s_hist, s_hist_slots, MUSE_WAKEWORD_BACKLOG_CHUNKS);
+     muse_wakeword_config_t core_cfg = {
 diff --git a/esp32/components/muse/muse_wakeword_glue.h b/esp32/components/muse/muse_wakeword_glue.h
 index 7392e47..bf060fb 100644
 --- a/esp32/components/muse/muse_wakeword_glue.h
@@ -617,8 +643,21 @@ index 4c4d763..3c40800 100644
      int which = atoi(argv[1]);
      if (which < 0 || which >= (int)(sizeof(cases) / sizeof(cases[0]))) {
          return 2;
+diff --git a/esp32/tests/muse_wakeword_glue_fakes.h b/esp32/tests/muse_wakeword_glue_fakes.h
+index fb049b2..32d8fd1 100644
+--- a/esp32/tests/muse_wakeword_glue_fakes.h
++++ b/esp32/tests/muse_wakeword_glue_fakes.h
+@@ -63,6 +63,8 @@ void *heap_caps_malloc(size_t n, unsigned caps);
+ int64_t esp_timer_get_time(void);
+ 
+ /* muse_audio.h, muse_mem.h */
++static inline bool muse_bench_wake(void) { return false; }
++static inline void muse_bench_score(float p) { (void)p; }
+ #define MUSE_AUDIO_RATE 16000
+ #define MUSE_AUDIO_CHUNK 320
+ #define MUSE_BIG_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 diff --git a/esp32/tests/muse_wakeword_glue_harness.c b/esp32/tests/muse_wakeword_glue_harness.c
-index a49ef86..1f63394 100644
+index a49ef86..0cfe83b 100644
 --- a/esp32/tests/muse_wakeword_glue_harness.c
 +++ b/esp32/tests/muse_wakeword_glue_harness.c
 @@ -24,6 +24,7 @@
@@ -629,6 +668,14 @@ index a49ef86..1f63394 100644
  #include "muse_wakeword_glue.c"
  
  /* The input queue: what the glue posted (a hands-free note's synthetic edges). */
+@@ -115,6 +116,7 @@ ww_event_t ww_runner_feed(ww_runner_t *r, const int16_t *pcm, size_t frames)
+ }
+ void ww_runner_set_listening(ww_runner_t *r, bool on) { (void)r; (void)on; }
+ void ww_runner_set_suppressed(ww_runner_t *r, bool on) { (void)r; (void)on; }
++void ww_runner_set_score_hook(ww_runner_t *r, void (*fn)(void *, float), void *ctx) { (void)r; (void)fn; (void)ctx; }
+ bool ww_runner_ok(ww_runner_t *r) { (void)r; return true; }
+ 
+ /* Only muse_wakeword_init() (not run here) and the tap use these. */
 diff --git a/esp32/tests/test_muse_voice_call.py b/esp32/tests/test_muse_voice_call.py
 index 060073c..b1b68d4 100644
 --- a/esp32/tests/test_muse_voice_call.py
