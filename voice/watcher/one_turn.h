@@ -5,7 +5,9 @@
  * 端末からは変えられない。そのため、テレビの音が続く部屋では、それを話しかけられたと受け取って終わらない。
  * ここでは、端末がマイクを閉じる時と、通話を切る時を決める。閉じている間は無音を送るので、Muse の側も話の終わりと分かる。
  *
- *   聞く: 呼んだ人の声くらいの音が 1.2 秒とぎれるか、10 秒たったら閉じる。何も言われなければ 6 秒で切る。
+ *   聞く: 何か言われるまでは、音を Muse に送らない。物音や無音だけを送ると、Muse はそれを「Help.」などと
+ *         聞き取り、話しかけられたことにしてしまう。
+ *         呼んだ人の声くらいの音が 1.2 秒とぎれるか、10 秒たったら閉じる。何も言われなければ 6 秒で切る。
  *   待つ: 返事と、頼まれた操作が終わるまで待つ。
  *   終える: 返事が終われば切る。聞き返されたときだけ、もう一度聞く。
  *
@@ -20,6 +22,8 @@
 #define ONE_TURN_S 1000000LL
 #define ONE_TURN_BELOW_DB 10.0f                 /* 呼んだ人の声より、これだけ小さい音は聞かない */
 #define ONE_TURN_FLOOR_DB (-55.0f)              /* これより小さい音は、誰の声でもない */
+#define ONE_TURN_ROOM_DB 5.0f                   /* 部屋の音より、これだけ大きくなければ声とみなさない */
+#define ONE_TURN_TAIL_OF_WAKE (ONE_TURN_S / 4)  /* 気づいたあとも「Hey Muse」の終わりが残っている */
 #define ONE_TURN_SPOKE 10                       /* 20ms の音がこれだけあれば、何か言った */
 #define ONE_TURN_PAUSE (12 * ONE_TURN_S / 10)
 #define ONE_TURN_HEARD_PAUSE (3 * ONE_TURN_S / 10)   /* Muse が聞き取った文を返したあと */
@@ -41,6 +45,8 @@ typedef enum { ONE_TURN_LISTENING, ONE_TURN_WAITING, ONE_TURN_ANSWERED } one_tur
 typedef struct {
     one_turn_phase_t phase;
     float caller_db, level;     /* 呼んだ人の声の大きさ、いまの音の大きさ(約100msでならす) */
+    float voice_db;             /* これより大きければ、呼んだ人の声 */
+    int64_t woke_at;            /* 「Hey Muse」に気づいた時刻 */
     bool known, spoke, answering, asked, logged_shut;
     int loud;
     int64_t start, since, spoke_at, loud_at, live_at, sounded_at;
@@ -58,14 +64,25 @@ typedef struct {
     uint32_t tail_ms, stall_ms; /* 最後の音のあとに届いた無音の長さと、最後に何か届いてからの時間 */
 } one_turn_in_t;
 
-/* caller_db: 「Hey Muse」の声の大きさ。分からなければ -100 */
-static inline void one_turn_start(one_turn_t *t, int64_t now, float caller_db)
+/* 呼んだ人の声より 10 dB 小さいところ。離れた声ではそこが部屋の音に埋もれるので、部屋の音より大きくする */
+static inline void one_turn_level(one_turn_t *t, float room_db)
+{
+    t->voice_db = t->caller_db - ONE_TURN_BELOW_DB;
+    float room = room_db + ONE_TURN_ROOM_DB, most = t->caller_db - 3;
+    if (room > most) room = most;
+    if (room > t->voice_db) t->voice_db = room;
+}
+
+/* caller_db: 「Hey Muse」の声の大きさ。room_db: その前の部屋の音。分からなければ -100 */
+static inline void one_turn_start(one_turn_t *t, int64_t now, float caller_db, float room_db)
 {
     memset(t, 0, sizeof(*t));
     t->start = t->since = now;
     t->known = caller_db > ONE_TURN_FLOOR_DB;
     t->caller_db = t->known ? caller_db : ONE_TURN_FLOOR_DB + ONE_TURN_BELOW_DB;
     t->level = -100;
+    t->woke_at = now - ONE_TURN_S;
+    one_turn_level(t, room_db);
     t->why = t->shut_why = "answered first";
 }
 
@@ -91,8 +108,12 @@ static inline void one_turn_sound(one_turn_t *t, int64_t at, float db)
     static float const RISE = 0.5f, FALL = 0.2f;
     t->level += (db - t->level) * (db > t->level ? RISE : FALL);
     if (t->phase != ONE_TURN_LISTENING) return;
-    if (t->level > t->caller_db && !t->known) t->caller_db = t->level;
-    if (t->level < t->caller_db - ONE_TURN_BELOW_DB) return;
+    if (at < t->woke_at + ONE_TURN_TAIL_OF_WAKE) return;
+    if (t->level > t->caller_db && !t->known) {
+        t->caller_db = t->level;
+        t->voice_db = t->caller_db - ONE_TURN_BELOW_DB;
+    }
+    if (t->level < t->voice_db) return;
     t->loud_at = at;
     if (++t->loud == 1) t->spoke_at = at;
     if (t->loud >= ONE_TURN_SPOKE) t->spoke = true;
@@ -226,4 +247,10 @@ static inline bool one_turn_step(one_turn_t *t, const one_turn_in_t *in)
 static inline bool one_turn_open(const one_turn_t *t)
 {
     return t->phase == ONE_TURN_LISTENING;
+}
+
+/* まだ何も言われていない。マイクの音は、ためておいて送らない */
+static inline bool one_turn_holds(const one_turn_t *t)
+{
+    return one_turn_open(t) && !t->spoke;
 }

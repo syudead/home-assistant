@@ -222,16 +222,20 @@ def test_one_turn(tmp_path):
 #include <stdlib.h>
 #include "one_turn.h"
 #define S ONE_TURN_S
-typedef struct { double say, answer, answer_end, live, work_end; float me, tv; const char *said; double heard, sound_end, done; const char *text; } scene_t;
+typedef struct { double say, answer, answer_end, live, work_end; float me, tv; const char *said; double heard, sound_end, done; const char *text; float caller, room, tail; } scene_t;
 static double shut, cut;
+static bool held;       /* 最後まで何も送らなかった */
 /* 0秒に呼んだあとの部屋。声とテレビは、音節ごとに大きさが揺れる */
 static const char *play(scene_t s) {
     one_turn_t t;
-    one_turn_start(&t, 0, -20);
+    one_turn_start(&t, 0, s.caller ? s.caller : -20, s.room ? s.room : -100);
+    held = true;
+    if (s.tail) t.woke_at = 0;
     shut = cut = -1;
     bool heard = false;
     for (int i = 0; i < 200 * 50; i++) {
         double at = i / 50.0;
+        if (s.tail && at < 0.2) one_turn_sound(&t, i * S / 50, s.tail);
         float me = at < s.say ? s.me - 8 + 8 * fabs(sin(at * 9)) : -80, tv = s.tv - 10 + 10 * fabs(sin(at * 7 + 1));
         bool answering = at >= s.answer && at < s.answer_end;
         if (answering && s.said) one_turn_said(&t, s.said), s.said = NULL;
@@ -241,6 +245,7 @@ static const char *play(scene_t s) {
                              .finished = at >= s.done, .tail_ms = at < s.answer_end ? 0 : at < s.sound_end ? 200 : 1000 * (at - fmax(s.answer_end, s.sound_end)) };
         bool end = one_turn_step(&t, &in);
         if (shut < 0 && !one_turn_open(&t)) shut = at;
+        if (!one_turn_holds(&t)) held = false;
         if (end) { cut = at; return t.why; }
     }
     return "never";
@@ -276,6 +281,14 @@ int main(void) {
     NEAR(cut, 22, 0.5);
     IS(play((scene_t){ .answer = 999, .live = 2, .tv = -40 }), "nobody spoke");
     NEAR(cut, 8, 0.1);
+    assert(held);
+    /* 離れた声で呼ばれ、部屋の雑音しか続かない。「Hey Muse」の終わりも、依頼とは数えない。何も送らずに切る */
+    IS(play((scene_t){ .answer = 999, .live = 2, .tv = -47, .caller = -43, .room = -50, .tail = -40 }), "nobody spoke");
+    assert(held);
+    /* 同じ部屋で、離れた声で頼まれたら、送って答えを聞く */
+    IS(play((scene_t){ .say = 3, .answer = 6, .answer_end = 8, .live = 2, .me = -41, .tv = -52, .said = "消しました。", .caller = -43, .room = -52 }), "answered");
+    assert(!held);
+    NEAR(shut, 4.3, 0.5);
     /* 聞き返されたら、もう一度聞く。答えなければ切る */
     IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -36, .said = "どの部屋の電気ですか？" }), "nobody spoke");
     NEAR(cut, 14.3, 0.1);
@@ -291,7 +304,7 @@ int main(void) {
     IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -34, .tv = -70, .said = "はい。", .heard = 4 }), "answered");
     assert(one_turn_asks("どうしますか。") && one_turn_asks("つけましょうか?") && one_turn_asks("部屋を教えてください。"));
     assert(!one_turn_asks("つけました。") && !one_turn_asks("") && one_turn_promises("少々お待ちください。") && !one_turn_promises("消しました"));
-    one_turn_t t; one_turn_start(&t, 0, -100);
+    one_turn_t t; one_turn_start(&t, 0, -100, -100);
     for (int i = 0; i < 50; i++) one_turn_said(&t, "長い返事の一部、");
     one_turn_said(&t, "いいですか？");
     assert(one_turn_asks(t.said) && strlen(t.said) == sizeof(t.said) - 1);

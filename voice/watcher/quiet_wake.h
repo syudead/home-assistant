@@ -26,7 +26,7 @@ typedef struct {
     float level[QUIET_WAKE_CHUNKS];     /* dBFS */
     unsigned scores, levels, pause;
     bool fresh;                         /* 新しいスコアが来た */
-    float mean, rise;                   /* 最後に調べたときの値(記録用) */
+    float mean, rise, room;             /* 最後に調べたときの値。room は呼びかけの前の部屋の音(dBFS) */
 } quiet_wake_t;
 
 static inline void quiet_wake_reset(quiet_wake_t *q)
@@ -47,7 +47,7 @@ static inline int quiet_wake_order(const void *a, const void *b)
 }
 
 /* いちばん大きい0.1秒が、その前の3秒(小さいほうから8割のところ)より何 dB 大きいか */
-static inline float quiet_wake_rise(const quiet_wake_t *q)
+static inline float quiet_wake_rise(quiet_wake_t *q)
 {
     float before[QUIET_WAKE_CHUNKS - QUIET_WAKE_CALL], loud = -200.0f;
     for (unsigned i = 0; i < QUIET_WAKE_CHUNKS - QUIET_WAKE_CALL; i++) {
@@ -59,7 +59,8 @@ static inline float quiet_wake_rise(const quiet_wake_t *q)
         if (sum / 5 > loud) loud = sum / 5;
     }
     qsort(before, QUIET_WAKE_CHUNKS - QUIET_WAKE_CALL, sizeof(*before), quiet_wake_order);
-    return loud - before[(QUIET_WAKE_CHUNKS - QUIET_WAKE_CALL) * 4 / 5];
+    q->room = before[(QUIET_WAKE_CHUNKS - QUIET_WAKE_CALL) * 4 / 5];
+    return loud - q->room;
 }
 
 /* 20 ms の音ごとに、検出器に渡したあとで呼ぶ。heard は SDK の検出器が反応したか。反応するなら true */
@@ -78,6 +79,10 @@ static inline bool quiet_wake_step(quiet_wake_t *q, float level_db, bool heard)
         if (q->mean <= QUIET_WAKE_SCORE) return false;
         q->rise = quiet_wake_rise(q);
         if (q->rise < QUIET_WAKE_RISE_DB) return false;
+    } else if (q->levels >= QUIET_WAKE_CHUNKS) {
+        q->rise = quiet_wake_rise(q);
+    } else {
+        q->room = -100.0f;
     }
     q->pause = QUIET_WAKE_PAUSE;
     return true;
