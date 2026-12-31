@@ -313,6 +313,23 @@ def test_closes_once_understood_even_with_the_television_on():
         assert t.open == stays, text
 
 
+def test_listens_shorter_after_a_question():
+    t = OneTurn(0.0, -20)
+    t.said = "何度にしますか?"
+    t.step(1.0, live=True, answering=True, working=False)
+    t.step(2.0, live=True, answering=False, working=False)
+    assert t.open
+    now = 2.0
+    while t.open and now < 20:
+        now += 0.02
+        t.sound(now, -20)
+        t.step(now, live=True, answering=False, working=False)
+    assert t.why == "limit" and 7.5 < now < 8.5
+    while not t.step(now, live=True, answering=False, working=False):
+        now += 0.02
+    assert t.why == "no answer" and now < 21
+
+
 def test_waits_for_the_result_after_a_promise():
     t = OneTurn(0.0, -20)
     for i in range(20):
