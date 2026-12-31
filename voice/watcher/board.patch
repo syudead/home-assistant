@@ -140,7 +140,7 @@ index c2394ed..a9e2d8f 100644
                           for_bug_report ? LINK_EVENTS_CAPACITY
                                          : LINK_EVENTS_HEALTH_MAX);
 diff --git a/esp32/main/sdk_token_console.c b/esp32/main/sdk_token_console.c
-index d416774..7e9e5b9 100644
+index d416774..5a565d5 100644
 --- a/esp32/main/sdk_token_console.c
 +++ b/esp32/main/sdk_token_console.c
 @@ -23,6 +23,7 @@
@@ -160,13 +160,20 @@ index d416774..7e9e5b9 100644
  #if CONFIG_HOMEHUB_VOICE_SPEAKER && !CONFIG_MUSE_ENABLED
  #include "voice.h"   // vol= (the bench volume)
  #endif
-@@ -130,6 +133,28 @@ bool sdk_token_console_command(const char *line) {
+@@ -130,6 +133,35 @@ bool sdk_token_console_command(const char *line) {
      if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
  #endif
      if (proxy_command(line)) return true;
 +    if (!strncmp(line, "bench.tx=", 9)) {   // the radio's strength, quarter dBm: a weak link on purpose
 +        esp_err_t err = esp_wifi_set_max_tx_power((int8_t)atoi(line + 9));
 +        printf("@bench tx %s\n", esp_err_to_name(err));
++        fflush(stdout);
++        return true;
++    }
++    if (!strcmp(line, "bench.dl")) {   // how fast the link brings a file, with no call
++        void link_record_download(void);
++        link_record_download();
++        printf("@bench dl started\n");
 +        fflush(stdout);
 +        return true;
 +    }

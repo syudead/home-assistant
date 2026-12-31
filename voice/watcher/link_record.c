@@ -12,9 +12,12 @@
 
 #include "cJSON.h"
 #include "config_store.h"
+#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
+#include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -179,4 +182,63 @@ void link_record_add_json(cJSON *health)
         }
     }
     free(all);
+}
+
+/* 「>bench.dl」: 通話せずに、下りの速さだけを測る。自分のファームウェアを1MBまで読み、捨てる */
+#define DOWNLOAD "https://github.com/syudead/home-assistant/releases/download/watcher-9/watcher.bin"
+#define DOWNLOAD_MAX (1024 * 1024)
+#define DOWNLOAD_S 30
+
+static void download_task(void *arg)
+{
+    (void)arg;
+    char per_s[DOWNLOAD_S * 5 + 1] = "";
+    char *buf = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
+    esp_http_client_config_t config = { .url = DOWNLOAD, .crt_bundle_attach = esp_crt_bundle_attach,
+                                        .timeout_ms = 10000, .buffer_size = 4096, .buffer_size_tx = 2048 };
+    esp_http_client_handle_t client = buf ? esp_http_client_init(&config) : NULL;
+    int status = 0, total = 0;
+    int64_t start = 0, last = 0, longest = 0;
+    for (int hop = 0; client && hop < 4; hop++) {
+        if (esp_http_client_open(client, 0) != ESP_OK) break;
+        esp_http_client_fetch_headers(client);
+        status = esp_http_client_get_status_code(client);
+        if (status / 100 != 3) break;
+        esp_http_client_set_redirection(client);
+        esp_http_client_close(client);
+    }
+    if (status == 200) {
+        start = last = esp_timer_get_time();
+        int second = 0, in_second = 0;
+        while (total < DOWNLOAD_MAX && second < DOWNLOAD_S && !muse_voice_call_busy()) {
+            int n = esp_http_client_read(client, buf, 4096);
+            int64_t now = esp_timer_get_time();
+            if (n <= 0) break;
+            if (now - last > longest) longest = now - last;
+            last = now;
+            total += n;
+            for (; second < DOWNLOAD_S && now - start >= (second + 1) * 1000000LL; second++) {
+                snprintf(per_s + strlen(per_s), sizeof(per_s) - strlen(per_s), " %d", in_second / 1024);
+                in_second = 0;
+            }
+            in_second += n;
+        }
+    }
+    wifi_ap_record_t ap = { 0 };
+    int8_t tx = 0;
+    esp_wifi_sta_get_ap_info(&ap);
+    esp_wifi_get_max_tx_power(&tx);
+    printf("@bench dl %d: %d KB in %d ms, longest wait %d ms, rssi %d tx %d; KB each second:%s\n", status, total / 1024,
+           (int)((last - start) / 1000), (int)(longest / 1000), ap.rssi, tx, per_s);
+    fflush(stdout);
+    if (client) esp_http_client_cleanup(client);
+    free(buf);
+    atomic_flag_clear(&s_working);
+    helper_task_delete(NULL);
+}
+
+void link_record_download(void)
+{
+    if (atomic_flag_test_and_set(&s_working)) return;
+    if (helper_task_create(download_task, "link_dl", 8192, NULL, 2, NULL) != pdPASS) atomic_flag_clear(&s_working);
 }

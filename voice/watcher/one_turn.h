@@ -28,9 +28,10 @@
 #define ONE_TURN_ANSWER (20 * ONE_TURN_S)
 #define ONE_TURN_WORK (60 * ONE_TURN_S)
 #define ONE_TURN_AFTER (ONE_TURN_S / 2)              /* 返事のあと、続きの返事が来ないか */
-#define ONE_TURN_TAIL_MS 1200       /* 返事の音のあとに、これだけ無音が届けば、残りの音はない */
+#define ONE_TURN_TAIL_MS 1500       /* 返事の音のあとに、これだけ無音が届けば、残りの音はない */
 #define ONE_TURN_TAIL_ASKED_MS 300  /* 聞き返されたときは、早く聞き始める */
 #define ONE_TURN_STALL_MS 6000      /* 何も届かなくなったときは、これだけ待つ */
+#define ONE_TURN_UNFINISHED (15 * ONE_TURN_S)   /* Muse がまだ話すつもりなら、間があいてもこれだけ待つ */
 #define ONE_TURN_AFTER_PROMISE (15 * ONE_TURN_S)     /* 「確認しますね」のあと、結果が来るまで */
 #define ONE_TURN_WHOLE (120 * ONE_TURN_S)
 
@@ -41,7 +42,7 @@ typedef struct {
     float caller_db, level;     /* 呼んだ人の声の大きさ、いまの音の大きさ(約100msでならす) */
     bool known, spoke, answering;
     int loud;
-    int64_t start, since, spoke_at, loud_at, live_at;
+    int64_t start, since, spoke_at, loud_at, live_at, sounded_at;
     char said[96];              /* 返事の終わりのほう */
     const char *why;            /* 閉じた、または切った理由(記録用) */
 } one_turn_t;
@@ -52,6 +53,7 @@ typedef struct {
     bool live;                  /* 通話がつながっている */
     bool can_hear;              /* 返事を鳴らしている間などは、マイクが閉じている */
     bool answering, working;    /* 返事の最中、頼まれたことの最中 */
+    bool finished;              /* Muse は、返事を送り終えたと言っている */
     uint32_t tail_ms, stall_ms; /* 最後の音のあとに届いた無音の長さと、最後に何か届いてからの時間 */
 } one_turn_in_t;
 
@@ -93,15 +95,6 @@ static inline void one_turn_sound(one_turn_t *t, int64_t at, float db)
     t->loud_at = at;
     if (++t->loud == 1) t->spoke_at = at;
     if (t->loud >= ONE_TURN_SPOKE) t->spoke = true;
-}
-
-/* Muse が、聞き取った文を返した */
-static inline void one_turn_heard(one_turn_t *t, int64_t now)
-{
-    if (t->phase != ONE_TURN_LISTENING) return;
-    if (!t->loud) t->spoke_at = now;
-    t->spoke = true;
-    if (now - t->loud_at >= ONE_TURN_HEARD_PAUSE) one_turn_close(t, now, "heard");
 }
 
 static inline void one_turn_said(one_turn_t *t, const char *text)
@@ -154,6 +147,23 @@ static inline bool one_turn_promises(const char *text)
     return one_turn_ends(text, one_turn_trim(text), ENDS);
 }
 
+/* 言いかけの文か。「えーと」や「リビングの」のあとは、続きを待つ */
+static inline bool one_turn_unfinished(const char *text)
+{
+    static const char *const ENDS[] = { "、", ",", "を", "は", "が", "の", "に", "と", "で", "も", "から", "まで", "けど", NULL };
+    size_t n = one_turn_trim(text);
+    return n < 15 || one_turn_ends(text, n, ENDS);      /* 日本語で5文字 */
+}
+
+/* Muse が、聞き取った文を返した。Muse はもう答え始めるので、テレビの音が続いていても閉じる */
+static inline void one_turn_heard(one_turn_t *t, int64_t now, const char *text)
+{
+    if (t->phase != ONE_TURN_LISTENING) return;
+    if (!t->loud) t->spoke_at = now;
+    t->spoke = true;
+    if (now - t->loud_at >= ONE_TURN_HEARD_PAUSE || !one_turn_unfinished(text)) one_turn_close(t, now, "heard");
+}
+
 /* 20ms ごとに呼ぶ。true なら通話を切る */
 static inline bool one_turn_step(one_turn_t *t, const one_turn_in_t *in)
 {
@@ -161,7 +171,10 @@ static inline bool one_turn_step(one_turn_t *t, const one_turn_in_t *in)
     if (in->live && !t->live_at) t->live_at = now;
     /* 「返事は終わり」の知らせは、遅れている音を追い越して届くことがある */
     uint32_t tail = one_turn_asks(t->said) ? ONE_TURN_TAIL_ASKED_MS : ONE_TURN_TAIL_MS;
-    bool answering = in->answering || (t->answering && in->tail_ms < tail && in->stall_ms < ONE_TURN_STALL_MS);
+    if (in->answering) t->sounded_at = now;
+    bool more = in->finished ? in->tail_ms < tail && in->stall_ms < ONE_TURN_STALL_MS
+                             : now - t->sounded_at < ONE_TURN_UNFINISHED;
+    bool answering = in->answering || (t->answering && more);
     bool over = !answering && t->answering;
     t->answering = answering;
     if (answering) {
