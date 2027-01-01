@@ -20,7 +20,7 @@ from muse import RATE, Muse  # noqa: E402
 
 import relay as relay_module  # noqa: E402
 from musegadget import config, identity  # noqa: E402
-from one_turn import OneTurn, asks, promises  # noqa: E402
+from one_turn import OneTurn, asks, nothing, promises  # noqa: E402
 from voices import PHRASES, Voices, trim  # noqa: E402
 from websockets.asyncio.client import connect  # noqa: E402
 from websockets.asyncio.server import serve  # noqa: E402
@@ -334,24 +334,49 @@ def test_listens_shorter_after_a_question():
 def test_what_counts_as_the_caller():
     t = OneTurn(0.0, -20, -60)
     assert t.voice_db == -30
-    assert OneTurn(0.0, -30, -38).voice_db == -33      # 離れた声は、部屋の音で決まる
-    for i in range(12):
+    assert OneTurn(0.0, -30, -38).voice_db == -34      # 離れた声は、部屋の音で決まる
+    for i in range(16):
         t.sound(i * 0.02, -20)
     assert t.holds and not t.loud                      # 「Hey Muse」の終わり
-    for i in range(12, 40):
+    for i in range(16, 40):
         t.sound(i * 0.02, -20)
     assert not t.holds
 
 
+def test_a_short_noise_or_only_the_wake_phrase_is_no_request():
+    t = OneTurn(0.0, -20, -60)
+    for i in range(300):            # 0.3秒の音が、1秒ごとに鳴る
+        t.sound(i * 0.02, -22 if i % 50 < 12 else -70)
+    assert t.holds
+    assert nothing("Hey Muse.") and nothing("Help.") and nothing("ヘイ、ミューズ。")
+    assert not nothing("クーラー") and not nothing("Hey Muse 電気消して")
+    t.heard(6.0, "Help.")
+    assert t.step(6.0, live=True, answering=False, working=False) and t.why == "heard no request"
+
+
+def test_the_wake_phrase_is_not_sent(state):
+    """間をあけて話したときは、用件だけが Muse に届く。"""
+    muse = Muse()
+
+    async def body(screen, relay):
+        await screen.call(noise(0.8, 20) + voiced(0.9, level=9000), noise(0.6, 20) + voiced(1.5, hz=170) + noise(12, 20))
+        assert (await screen.until("end"))["why"] == "answered"
+    scenario(state, muse, body)
+    heard = np.abs(np.frombuffer(bytes(muse.calls[0]["heard"]), "<i2").astype(int))
+    loudest = np.abs(np.frombuffer(voiced(1.5, hz=170), "<i2").astype(int)).max()
+    assert heard.max() <= loudest + 200
+    assert (heard > 500).sum() > RATE * 0.9
+
+
 def test_waits_for_the_result_after_a_promise():
     t = OneTurn(0.0, -20)
-    for i in range(30):
+    for i in range(45):
         t.sound(i * 0.02, -20)
-    now = 0.6
+    now = 0.9
     while t.open:
         now += 0.02
         assert not t.step(now, live=True, answering=False, working=False)
-    assert t.why == "pause" and now < 2.0
+    assert t.why == "pause" and now < 2.3
     t.said = "確認しますね"
     t.step(now, live=True, answering=True, working=False)
     t.step(now + 1, live=True, answering=False, working=False)

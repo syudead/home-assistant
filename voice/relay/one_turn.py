@@ -7,8 +7,10 @@ watcher/one_turn.h と同じ決まりを、iPad の中継で使う。考え方�
 BELOW_DB = 10.0          # 呼んだ人の声より、これだけ小さい音は聞かない
 FLOOR_DB = -55.0         # これより小さい音は、誰の声でもない
 ROOM_DB = 5.0            # 部屋の音より、これだけ大きくなければ声とみなさない
-TAIL_OF_WAKE = 0.25      # 気づいたあとも「Hey Muse」の終わりが残っている
-SPOKE = 10               # 20ms の音がこれだけあれば、何か言った
+TAIL_OF_WAKE = 0.35      # 気づいたあとも「Hey Muse」の終わりが残っている
+SPOKE = 18               # 20ms の音がこれだけ続けば、何か言った。物音や一言の「hey」は数えない
+ANSWERED_SPOKE = 10      # 聞き返しには「はい」だけでもよい
+BREAK = 0.6              # これだけあいたら、別の音
 PAUSE = 1.2
 HEARD_PAUSE = 0.3        # Muse が聞き取った文を返したあと
 LISTEN = 10.0
@@ -28,6 +30,7 @@ _ASKS = ("?", "？", "ですか", "ますか", "ませんか", "でしょうか"
 _PROMISES = ("待ちください", "待ってください", "待ってね", "待って", "ますね", "みます", "確認します", "調べます", "確認中です")
 
 _UNFINISHED = ("、", ",", "を", "は", "が", "の", "に", "と", "で", "も", "から", "まで", "けど")
+_NOTHING = ("", "hey", "help", "muse", "heymuse", "hey,muse", "ヘイ", "ミューズ", "ヘイミューズ", "ヘイ、ミューズ")
 
 
 def asks(text):
@@ -44,6 +47,11 @@ def unfinished(text):
     return len(text) < 5 or text.endswith(_UNFINISHED)
 
 
+def nothing(text):
+    """呼びかけか、雑音の聞き違いだけの文か。"""
+    return text.rstrip(_MARKS).replace(" ", "").lower() in _NOTHING
+
+
 class OneTurn:
     def __init__(self, now, caller_db=None, room_db=-100.0):
         """caller_db は「Hey Muse」の声、room_db はその前の部屋の音の大きさ。ボタンで始めたときは、どちらも渡さない。"""
@@ -51,9 +59,13 @@ class OneTurn:
         self.known = caller_db is not None and caller_db > FLOOR_DB
         self.caller_db = caller_db if self.known else FLOOR_DB + BELOW_DB
         # 呼んだ人の声より 10 dB 小さいところ。離れた声ではそこが部屋の音に埋もれるので、部屋の音より大きくする
-        self.voice_db = max(self.caller_db - BELOW_DB, min(room_db + ROOM_DB, self.caller_db - 3))
-        self.deaf_until = now + TAIL_OF_WAKE if caller_db is not None else now - 1
-        self.level = -100.0
+        self.voice_db = max(self.caller_db - BELOW_DB, min(room_db + ROOM_DB, self.caller_db - 4))
+        self.past_wake = caller_db is None     # 「Hey Muse」を言い終えた
+        self.gap_at = None     # そのあとの切れ目。続けて話したときは、切れ目がない
+        self._still = 0
+        self.mistaken = False  # Muse が、呼びかけか雑音だけを聞き取った
+        # 呼びかけの途中から聞き始める。-100 から始めると、ならした値が上がるまでを、言い終えた切れ目と取り違える
+        self.level = self.caller_db if self.known else -100.0
         self.phase = LISTENING
         self.spoke = self.answering = self.asked = False
         self.loud = 0
@@ -82,22 +94,32 @@ class OneTurn:
     def sound(self, at, db):
         """マイクの 20ms の大きさ。ためてあった分は、時刻をさかのぼって渡す。"""
         self.level += (db - self.level) * (0.5 if db > self.level else 0.2)
-        if self.phase != LISTENING or at < self.deaf_until:
+        if self.phase != LISTENING:
             return
+        if not self.past_wake:
+            self._still = self._still + 1 if self.level < self.voice_db else 0
+            if self._still < 3 and at < self.start + TAIL_OF_WAKE:
+                return
+            self.past_wake = True
+            if self._still >= 3:
+                self.gap_at = at
         if self.level > self.caller_db and not self.known:
             self.caller_db = self.level
             self.voice_db = self.level - BELOW_DB
         if self.level < self.voice_db:
             return
+        if not self.spoke and at - self.loud_at > BREAK:
+            self.loud = 0
         self.loud_at = at
         self.loud += 1
         if self.loud == 1:
             self.spoke_at = at
-        if self.loud >= SPOKE:
+        if self.loud >= (ANSWERED_SPOKE if self.asked else SPOKE):
             self.spoke = True
 
     def heard(self, now, text):
         """Muse が、聞き取った文を返した。Muse はもう答え始めるので、テレビの音が続いていても閉じる。"""
+        self.mistaken = self.mistaken or nothing(text)
         if self.phase != LISTENING:
             return
         if not self.loud:
@@ -110,6 +132,9 @@ class OneTurn:
         """20ms ごとに呼ぶ。True なら通話を切る。answering は、返事を作っているか、鳴らしている間。"""
         if live and self.live_at is None:
             self.live_at = now
+        if self.mistaken:
+            self.why = "heard no request"
+            return True
         over, self.answering = self.answering and not answering, answering
         if answering:
             self.phase, self.since = WAITING, now

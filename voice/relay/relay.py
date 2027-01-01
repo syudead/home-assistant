@@ -70,6 +70,10 @@ class Microphone:
             self._frames.popleft()
         self._more.set()
 
+    def drop_held(self, keep):
+        """ためてある音を、終わりの keep バイトだけ残して捨てる。"""
+        self._held = self._held[max(0, len(self._held) - keep // 2 * 2):]
+
     def __aiter__(self):
         return self
 
@@ -154,6 +158,7 @@ class Call:
                 self.turn.sound(now - (len(db) - 1 - i) * 0.02, float(value))
         # マイクを閉じている間は無音を送る。Muse の側も、話が終わったと分かる
         self.mic.put(pcm, silent=not was_open, hold=self.turn.holds)
+        self._forget_wake(now)
 
     def _start(self, now):
         db = levels_db(self._early[-SECOND:])
@@ -165,6 +170,13 @@ class Call:
         for i, value in enumerate(tail := levels_db(seed)):
             self.turn.sound(now - (len(tail) - i) * 0.02, float(value))
         self.mic.put(seed, hold=True)
+        self._forget_wake(now)
+
+    def _forget_wake(self, now):
+        """「Hey Muse」のあとに切れ目があれば、そこまでの音は Muse に送らない。続けて話したときは、頭を切らないように残す。"""
+        if self.turn.gap_at is not None:
+            self.mic.drop_held(int((now - self.turn.gap_at) * SECOND))
+            self.turn.gap_at = None
 
     # ---- 登録した声か ----
 
