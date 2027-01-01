@@ -180,33 +180,30 @@ def test_quiet_wake(tmp_path):
 #include <assert.h>
 #include <stdio.h>
 #include "quiet_wake.h"
-/* 部屋の音が room のところへ、25秒で voice の声が0.6秒入り、スコアが score になる。反応した時刻(ミリ秒)、しなければ -1 */
-static int play(float room, float voice, float score, int from) {
-    static quiet_wake_t q;
-    memset(&q, 0, sizeof(q));
+/* 部屋の音が room のところへ、5秒で voice の声が0.6秒入り、スコアが score になる。反応した時刻(ミリ秒)、しなければ -1 */
+static int play(float room, float voice, float score, int heard_at, int from) {
+    quiet_wake_t q = {0};
     int fired = -1, times = 0;
-    for (int i = from; i < 1450; i++) {
-        bool call = i >= 1250 && i < 1280;
-        if (i % 3 != 2) quiet_wake_score(&q, i >= 1270 && i < 1285 ? score : 0.005f);
-        if (quiet_wake_step(&q, call ? voice : room + i % 5)) { fired = i * 20; times++; }
+    for (int i = from; i < 450; i++) {
+        bool call = i >= 250 && i < 280;
+        if (i % 3 != 2) quiet_wake_score(&q, i >= 270 && i < 285 ? score : 0.005f);
+        if (quiet_wake_step(&q, call ? voice : room + i % 5, i == heard_at)) { fired = i * 20; times++; }
     }
     assert(times <= 1);
     return fired;
 }
 int main(void) {
-    int at = play(-56, -42, .11f, 0);
-    assert(at >= 25400 && at < 25700);
-    assert(play(-56, -42, .07f, 0) == -1);          /* スコアが足りない */
-    assert(play(-46, -42, .28f, 0) == -1);          /* テレビの声と変わらない大きさ */
-    assert(play(-46, -42, .40f, 0) > 0);            /* それでも、はっきり「Hey Muse」なら反応する */
-    assert(play(-56, -42, .11f, 1150) == -1);       /* 起動したばかりで、比べる相手がない */
-    assert(play(-56, -42, .11f, 1040) > 0);
-    static quiet_wake_t q;
-    for (int i = 0; i < 300; i++) quiet_wake_step(&q, -60);
+    int at = play(-56, -42, .11f, -1, 0);
+    assert(at >= 5400 && at < 5700);
+    assert(play(-56, -42, .07f, -1, 0) == -1);          /* スコアが足りない */
+    assert(play(-46, -42, .20f, -1, 0) == -1);          /* 部屋の音と変わらない大きさ */
+    assert(play(-46, -42, .20f, 272, 0) == 272 * 20);   /* SDK の検出器が反応したら、大きさは問わない */
+    assert(play(-56, -42, .5f, 280, 0) < 5600);         /* どちらも反応するとき、二重に呼ばない */
+    assert(play(-56, -42, .11f, -1, 200) == -1);        /* 聞き始めて4秒たたないうちは、比べる相手がない */
+    quiet_wake_t q = {0};
     for (int i = 0; i < 5; i++) quiet_wake_score(&q, .9f);
-    quiet_wake_reset(&q);                           /* 通話の前のスコアは持ち越さず、部屋の音は覚えておく */
-    for (int i = 0; i < 300; i++) { if (i > 250 && i < 255) quiet_wake_score(&q, .01f); assert(!quiet_wake_step(&q, i > 240 ? -30 : -60)); }
-    assert(q.rooms > 40);
+    quiet_wake_reset(&q);                               /* 通話の前のスコアを持ち越さない */
+    for (int i = 0; i < 300; i++) { if (i > 250 && i < 255) quiet_wake_score(&q, .01f); assert(!quiet_wake_step(&q, i > 240 ? -30 : -60, false)); }
     return 0;
 }
 """)

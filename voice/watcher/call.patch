@@ -487,7 +487,7 @@ index 6d1f35f..8681083 100644
  void muse_voice_call_set_page(size_t bytes);
  
 diff --git a/esp32/components/muse/muse_wakeword_glue.c b/esp32/components/muse/muse_wakeword_glue.c
-index f257c53..d7cc2c6 100644
+index f257c53..5bdb7dc 100644
 --- a/esp32/components/muse/muse_wakeword_glue.c
 +++ b/esp32/components/muse/muse_wakeword_glue.c
 @@ -42,6 +42,7 @@
@@ -570,26 +570,24 @@ index f257c53..d7cc2c6 100644
              ESP_LOGI(TAG, "wake heard (runner=%s), asking for a hands-free call", muse_wakeword_runner_kind());
          } else {
              ESP_LOGI(TAG, "wake heard (runner=%s), no call (locked, or the input queue is full)",
-@@ -434,6 +475,18 @@ static muse_wakeword_input_t next_input(const int16_t *pcm)
+@@ -434,6 +475,16 @@ static muse_wakeword_input_t next_input(const int16_t *pcm)
          .enabled = s_applied_enabled,
      };
      in.event = ww_runner_feed(s_runner, pcm, MUSE_AUDIO_CHUNK);
 +    if (!in.enabled || in.playback) {
 +        quiet_wake_reset(&s_quiet);
 +    } else {
-+        /* quiet_wake.h decides, not the SDK's fixed cutoff: a TV passes that one now and then. */
 +        bool heard = in.event == WW_EVENT_WAKE;
-+        bool wake = quiet_wake_step(&s_quiet, muse_audio_dbfs(pcm, MUSE_AUDIO_CHUNK));
-+        if (wake || heard) {
-+            ESP_LOGI(TAG, "%s: score %.2f, %.0f dB over the room at %.0f dB", wake ? "wake" : "not taken for a wake",
-+                     s_quiet.mean, s_quiet.rise, s_quiet.room);
++        bool wake = quiet_wake_step(&s_quiet, muse_audio_dbfs(pcm, MUSE_AUDIO_CHUNK), heard);
++        if (wake) {
++            ESP_LOGI(TAG, "wake: score %.2f, %.0f dB over the room at %.0f dB", s_quiet.mean, s_quiet.rise, s_quiet.room);
 +        }
 +        if (wake != heard) in.event = wake ? WW_EVENT_WAKE : WW_EVENT_NONE;
 +    }
      return in;
  }
  
-@@ -472,6 +525,7 @@ static void wake_task(void *arg)
+@@ -472,6 +523,7 @@ static void wake_task(void *arg)
                  muse_state_set_caption("%s", "");   /* the wake's prompt, as when no speech follows */
              }
              ww_runner_reset(s_runner);   /* nor the model's history */
@@ -597,7 +595,7 @@ index f257c53..d7cc2c6 100644
          }
          s_have_seq = true;
          if (!s_applied_playback && !s_applied_ptt_turn) {
-@@ -484,6 +538,13 @@ static void wake_task(void *arg)
+@@ -484,6 +536,13 @@ static void wake_task(void *arg)
      }
  }
  
@@ -611,7 +609,7 @@ index f257c53..d7cc2c6 100644
  esp_err_t muse_wakeword_init(QueueHandle_t queue)
  {
      if (s_started) {
-@@ -523,6 +584,7 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
+@@ -523,6 +582,7 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
          ESP_LOGE(TAG, "no memory for wake word");
          return ESP_ERR_NO_MEM;
      }
