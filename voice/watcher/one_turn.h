@@ -84,7 +84,7 @@ static inline void one_turn_start(one_turn_t *t, int64_t now, float caller_db, f
     t->start = t->since = now;
     t->known = caller_db > ONE_TURN_FLOOR_DB;
     t->caller_db = t->known ? caller_db : ONE_TURN_FLOOR_DB + ONE_TURN_BELOW_DB;
-    t->level = -100;
+    t->level = t->known ? caller_db : -100;     /* いま「Hey Muse」を言っている。小さい音から始めると、言い終えたと取り違える */
     t->woke_at = now - ONE_TURN_S;
     one_turn_level(t, room_db);
     t->why = t->shut_why = "answered first";

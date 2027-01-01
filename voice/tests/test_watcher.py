@@ -295,6 +295,13 @@ int main(void) {
     /* 「Hey」だけなどの短い音は、依頼ではない */
     IS(play((scene_t){ .say = 0.6, .answer = 999, .live = 2, .me = -43, .tv = -70, .caller = -43, .room = -60, .tail = -43 }), "nobody spoke");
     assert(held);
+    /* 「Hey Muse」を言っている間は、声が大きくても部屋がうるさくても、言い終えたことにしない */
+    for (float me = -45; me <= -10; me += 5) for (float room = -60; room <= me; room += 5) {
+        one_turn_t t;
+        one_turn_start(&t, 0, me, room);
+        t.woke_at = 0;
+        for (int i = 0; i < 17; i++) { one_turn_sound(&t, i * S / 50, me); assert(!t.past_wake); }
+    }
     /* 呼びかけや雑音だけを聞き取ったと Muse が言えば、答えを聞かずに切る */
     IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -70, .said = "はい。", .heard = 4, .text = "Help." }), "heard no request");
     assert(one_turn_nothing("Hey Muse.") && one_turn_nothing("hey") && one_turn_nothing("ヘイ、ミューズ。") && !one_turn_nothing("クーラー") && !one_turn_nothing("Hey Muse 電気消して"));
