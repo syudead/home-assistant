@@ -180,30 +180,33 @@ def test_quiet_wake(tmp_path):
 #include <assert.h>
 #include <stdio.h>
 #include "quiet_wake.h"
-/* 部屋の音が room のところへ、5秒で voice の声が0.6秒入り、スコアが score になる。反応した時刻(ミリ秒)、しなければ -1 */
-static int play(float room, float voice, float score, int heard_at, int from) {
-    quiet_wake_t q = {0};
+/* 部屋の音が room のところへ、25秒で voice の声が0.6秒入り、スコアが score になる。反応した時刻(ミリ秒)、しなければ -1 */
+static int play(float room, float voice, float score, int from) {
+    static quiet_wake_t q;
+    memset(&q, 0, sizeof(q));
     int fired = -1, times = 0;
-    for (int i = from; i < 450; i++) {
-        bool call = i >= 250 && i < 280;
-        if (i % 3 != 2) quiet_wake_score(&q, i >= 270 && i < 285 ? score : 0.005f);
-        if (quiet_wake_step(&q, call ? voice : room + i % 5, i == heard_at)) { fired = i * 20; times++; }
+    for (int i = from; i < 1450; i++) {
+        bool call = i >= 1250 && i < 1280;
+        if (i % 3 != 2) quiet_wake_score(&q, i >= 1270 && i < 1285 ? score : 0.005f);
+        if (quiet_wake_step(&q, call ? voice : room + i % 5)) { fired = i * 20; times++; }
     }
     assert(times <= 1);
     return fired;
 }
 int main(void) {
-    int at = play(-56, -42, .11f, -1, 0);
-    assert(at >= 5400 && at < 5700);
-    assert(play(-56, -42, .07f, -1, 0) == -1);          /* スコアが足りない */
-    assert(play(-46, -42, .20f, -1, 0) == -1);          /* 部屋の音と変わらない大きさ */
-    assert(play(-46, -42, .20f, 272, 0) == 272 * 20);   /* SDK の検出器が反応したら、大きさは問わない */
-    assert(play(-56, -42, .5f, 280, 0) < 5600);         /* どちらも反応するとき、二重に呼ばない */
-    assert(play(-56, -42, .11f, -1, 200) == -1);        /* 聞き始めて4秒たたないうちは、比べる相手がない */
-    quiet_wake_t q = {0};
+    int at = play(-56, -42, .11f, 0);
+    assert(at >= 25400 && at < 25700);
+    assert(play(-56, -42, .07f, 0) == -1);          /* スコアが足りない */
+    assert(play(-46, -42, .28f, 0) == -1);          /* テレビの声と変わらない大きさ */
+    assert(play(-46, -42, .40f, 0) > 0);            /* それでも、はっきり「Hey Muse」なら反応する */
+    assert(play(-56, -42, .11f, 1150) == -1);       /* 起動したばかりで、比べる相手がない */
+    assert(play(-56, -42, .11f, 1040) > 0);
+    static quiet_wake_t q;
+    for (int i = 0; i < 300; i++) quiet_wake_step(&q, -60);
     for (int i = 0; i < 5; i++) quiet_wake_score(&q, .9f);
-    quiet_wake_reset(&q);                               /* 通話の前のスコアを持ち越さない */
-    for (int i = 0; i < 300; i++) { if (i > 250 && i < 255) quiet_wake_score(&q, .01f); assert(!quiet_wake_step(&q, i > 240 ? -30 : -60, false)); }
+    quiet_wake_reset(&q);                           /* 通話の前のスコアは持ち越さず、部屋の音は覚えておく */
+    for (int i = 0; i < 300; i++) { if (i > 250 && i < 255) quiet_wake_score(&q, .01f); assert(!quiet_wake_step(&q, i > 240 ? -30 : -60)); }
+    assert(q.rooms > 40);
     return 0;
 }
 """)
@@ -283,12 +286,18 @@ int main(void) {
     NEAR(cut, 8, 0.1);
     assert(held);
     /* 離れた声で呼ばれ、部屋の雑音しか続かない。「Hey Muse」の終わりも、依頼とは数えない。何も送らずに切る */
-    IS(play((scene_t){ .answer = 999, .live = 2, .tv = -47, .caller = -43, .room = -50, .tail = -40 }), "nobody spoke");
+    IS(play((scene_t){ .answer = 999, .live = 2, .tv = -48, .caller = -42, .room = -50, .tail = -40 }), "nobody spoke");
     assert(held);
     /* 同じ部屋で、離れた声で頼まれたら、送って答えを聞く */
     IS(play((scene_t){ .say = 3, .answer = 6, .answer_end = 8, .live = 2, .me = -41, .tv = -52, .said = "消しました。", .caller = -43, .room = -52 }), "answered");
     assert(!held);
     NEAR(shut, 4.3, 0.5);
+    /* 「Hey」だけなどの短い音は、依頼ではない */
+    IS(play((scene_t){ .say = 0.6, .answer = 999, .live = 2, .me = -43, .tv = -70, .caller = -43, .room = -60, .tail = -43 }), "nobody spoke");
+    assert(held);
+    /* 呼びかけや雑音だけを聞き取ったと Muse が言えば、答えを聞かずに切る */
+    IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -70, .said = "はい。", .heard = 4, .text = "Help." }), "heard no request");
+    assert(one_turn_nothing("Hey Muse.") && one_turn_nothing("hey") && one_turn_nothing("ヘイ、ミューズ。") && !one_turn_nothing("クーラー") && !one_turn_nothing("Hey Muse 電気消して"));
     /* 聞き返されたら、もう一度聞く。答えなければ切る */
     IS(play((scene_t){ .say = 3, .answer = 5, .answer_end = 8, .live = 2, .me = -22, .tv = -36, .said = "どの部屋の電気ですか？" }), "nobody spoke");
     NEAR(cut, 14.3, 0.1);

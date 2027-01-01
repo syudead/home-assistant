@@ -31,6 +31,7 @@
 #define PINGS 30
 
 bool muse_voice_call_busy(void);    /* muse_voice_call_priv.h */
+float muse_wakeword_wake_score(void), muse_wakeword_heard_db(void), muse_wakeword_room_db(void);    /* muse_wakeword_glue.h */
 
 static const char *TAG = "link_record";
 
@@ -143,8 +144,9 @@ static void record_task(void *arg)
     struct tm tm;
     gmtime_r(&now, &tm);
     strftime(at, sizeof(at), "%m-%dT%H:%MZ", &tm);
-    snprintf(line, sizeof(line), "%s %us frames %u dry %u held %ums mic %ums rssi %d ps %d%s", at, c.seconds, c.frames,
-             c.dry, c.held_ms, c.mic_ms, c.rssi, c.ps, net);
+    snprintf(line, sizeof(line), "%s %us frames %u dry %u held %ums mic %ums rssi %d ps %d wake %.2f %.0f/%.0fdB%s", at, c.seconds, c.frames,
+             c.dry, c.held_ms, c.mic_ms, c.rssi, c.ps, muse_wakeword_wake_score(), muse_wakeword_heard_db(),
+             muse_wakeword_room_db(), net);
     ESP_LOGI(TAG, "%s", line);
     add_line(line);
     atomic_flag_clear(&s_working);
