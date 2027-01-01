@@ -1,8 +1,8 @@
-// 端末で録った「Hey Muse」を、雑音はそのままで声だけ小さくし、しきい値と「直前の20秒(小さいほうから PART、ふつうは8割)より何 dB 大きいか」の条件ごとに、気づく割合を比べる。
+// 端末で録った「Hey Muse」を、雑音はそのままで声だけ小さくし、しきい値と「直前の20秒(小さいほうから PART、端末と同じなら95%)より何 dB 大きいか」の条件ごとに、気づく割合を比べる。
 //   node wake_far.js wake.js mic.wav noise.wav 雑音の調整(dB) 呼んだ時刻(秒)...
 const fs = require("fs"), path = require("path");
 const [,, lib, micFile, noiseFile, trim, ...times] = process.argv;
-const PART = Number(process.env.PART || .8), RATE = 16000, STEP = 480, CHUNK = 320, at = times.map(Number);
+const PART = Number(process.env.PART || .95), RATE = 16000, STEP = 480, CHUNK = 320, at = times.map(Number);
 const read = (f) => { const b = fs.readFileSync(f); return Float64Array.from(new Int16Array(b.buffer.slice(b.byteOffset + 44, b.byteOffset + b.length - (b.length % 2)))); };
 const speed = (r, x) => { const y = new Float64Array(Math.floor((x.length - 1) / r)); for (let i = 0; i < y.length; i++) { const p = i * r, k = Math.floor(p); y[i] = x[k] + (x[k + 1] - x[k]) * (p - k); } return y; };
 (async () => {

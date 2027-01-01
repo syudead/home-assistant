@@ -67,7 +67,7 @@ static inline void quiet_wake_level(quiet_wake_t *q, float db)
     q->levels++;
 }
 
-/* この1秒でいちばん大きい0.1秒が、その前の部屋の音(小さいほうから9割のところ)より何 dB 大きいか */
+/* この1秒でいちばん大きい0.1秒が、その前の部屋の音(小さいほうから95%のところ)より何 dB 大きいか */
 static inline void quiet_wake_compare(quiet_wake_t *q)
 {
     unsigned n = q->rooms < QUIET_WAKE_ROOM ? q->rooms : QUIET_WAKE_ROOM;
@@ -82,7 +82,7 @@ static inline void quiet_wake_compare(quiet_wake_t *q)
         for (unsigned k = 0; k < 5; k++) sum += q->level[(q->levels + i + k) % QUIET_WAKE_CALL];
         if (sum / 5 > loud) loud = sum / 5;
     }
-    q->room = before[n * 9 / 10];
+    q->room = before[n * 19 / 20];
     q->rise = loud - q->room;
 }
 
