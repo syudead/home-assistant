@@ -1,4 +1,5 @@
-# iPad の声の中継を、模擬の Muse と録音した声で試し、main の内容を Docker イメージとして ghcr.io に公開する。
+# iPad の声の中継を、模擬の Muse と録音した声で試す。Dockerfile が変わったら、部品を入れた土台のイメージを ghcr.io に公開する。
+# 中継そのものは、image.yml が home-assistant のイメージに入れる。土台だけを変えたときは、そのあとで image.yml も動かす。
 name: voice-relay
 on:
   push:
@@ -17,8 +18,7 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
-          context: voice
-          file: voice/relay/Dockerfile
+          context: voice/relay
           load: true
           tags: relay-test
       - name: 試す
@@ -31,18 +31,22 @@ jobs:
             sh -c 'pip install -q --root-user-action ignore pytest==9.2.0 pytest-xdist==3.9.0 && python -m pytest -q -n 4 -p no:cacheprovider' > log 2>&1 ||
             { echo "::error title=pytest::$(tail -n 60 log | sed ':a;N;$!ba;s/\n/%0A/g')"; exit 1; }
           tail -n 3 log
-      - if: github.ref == 'refs/heads/main'
+      - id: changed
+        run: |
+          git fetch -q --depth 1 origin ${{ github.event.before }} 2>/dev/null || true
+          git diff --quiet ${{ github.event.before }} HEAD -- voice/relay/Dockerfile 2>/dev/null || echo "base=1" >> "$GITHUB_OUTPUT"
+      - if: steps.changed.outputs.base && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # main 以外では、ARM でも組み立てられることだけを確かめる
-      - uses: docker/build-push-action@v7
+      - if: steps.changed.outputs.base
+        uses: docker/build-push-action@v7
         with:
-          context: voice
-          file: voice/relay/Dockerfile
+          context: voice/relay
           platforms: linux/amd64,linux/arm64
           push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/syudead/home-assistant:voice
+          tags: ghcr.io/syudead/home-assistant:voice-base
           labels: org.opencontainers.image.source=https://github.com/syudead/home-assistant

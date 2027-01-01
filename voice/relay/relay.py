@@ -1,8 +1,9 @@
+#!/usr/bin/env python3
 """iPad の画面の声を Muse につなぐ中継。画面とは WebSocket で、Muse とは Muse Gadget SDK で話す。
 
 画面は「Hey Muse」に気づくまで何も送らない。気づいたら、その少し前からの音を送ってくる。中継は、登録した声かを
 確かめてから Muse との通話を始め、1つの用件が済んだら切る。ここには認証がないので、home-assistant からだけ届く
-場所で動かすこと。画面との取り決めは README.md にある。
+ソケットで待つ。画面との取り決めは README.md にある。
 """
 import asyncio
 import collections
@@ -20,7 +21,7 @@ from musegadget import config, identity, muse_api, server_hosts, tls
 from musegadget.link_client import DeviceDescription, LinkSession
 from musegadget.voice_call import (TRANSPORT_READY_TIMEOUT_S, AudioChunk, ResponseDone, ResponseStarted,
                                    TranscriptDelta, TranscriptDone, VoiceCall, Working)
-from websockets.asyncio.server import serve
+from websockets.asyncio.server import serve, unix_serve
 from websockets.exceptions import ConnectionClosed
 
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
@@ -299,6 +300,7 @@ class Relay:
     def __init__(self, link, voices):
         self.link, self.voices = link, voices
         self.calling = None
+        self.stop = lambda: None
         self.screens = set()
 
     def muse(self):
@@ -313,6 +315,24 @@ class Relay:
     def tell(self):
         for send in list(self.screens):
             send(self.state())
+
+    def pair(self, m):
+        """PC で済ませた Muse への登録を受け取る(register.py)。まずいことがあれば、それを返す。
+
+        トークンは使うたびに新しくなるので、渡した側の PC では、もう使わない。
+        """
+        if config.pairing_state()[0] in (config.VALID, config.UNCLEAR):     # LAN のだれかに、別の Muse へ変えられないように
+            return "もう Muse に登録しています。Muse アプリで端末を消してから、やり直してください"
+        who, pairing, token = m.get("identity"), m.get("pairing"), m.get("sdk_token")
+        if not isinstance(who, dict) or not isinstance(pairing, dict) or config.pairing_problem(pairing) \
+                or not isinstance(token, str) or not config._SDK_TOKEN.fullmatch(token):
+            return "登録の内容が正しくありません"
+        folder = config.state_dir()
+        config.save_json(config.IDENTITY_FILE, {"mac": who.get("mac")})
+        with open(os.open(folder / config.SDK_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            f.write(token)
+        config.save_pairing(pairing)
+        return None
 
     async def watch_link(self):
         told = None
@@ -433,6 +453,13 @@ class Relay:
                 elif kind == "remove":
                     self.voices.remove(m.get("id"))
                     self.tell()
+                elif kind == "pair":
+                    problem = self.pair(m)
+                    send({"t": "paired", "problem": problem})
+                    if not problem:                 # 登録を読み直すため、いったん終わる。home-assistant が動かし直す
+                        log.info("Muse への登録を受け取りました")
+                        await asyncio.sleep(0.5)
+                        self.stop()
                 elif kind == "settings":
                     self.voices.set(m["only"], m["level"])
                     self.tell()
@@ -453,15 +480,18 @@ async def run():
     link = Link(identity=identity.load_or_create(), executor=NoCommands(), sdk_token=read_sdk_token(),
                 display_name=os.environ.get("VOICE_NAME") or "家の画面", model_id="home-panel",
                 model_name="Home panel", guide=None)
-    voices = await asyncio.to_thread(Voices, config.state_dir(), os.environ.get("VOICE_MODEL") or here / "speaker.onnx")
+    voices = await asyncio.to_thread(Voices, os.environ.get("VOICE_DATA") or config.state_dir(), os.environ.get("VOICE_MODEL") or here / "speaker.onnx")
     if not voices.available:
         log.warning("声の判定を使えません (%s)", voices._problem)
     relay = Relay(link, voices)
+    relay.stop = link.stop
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signum, link.stop)
-    async with serve(relay.screen, os.environ.get("VOICE_HOST", "0.0.0.0"), int(os.environ.get("VOICE_PORT", "8765")),
-                     max_size=1 << 20, compression=None):
+    options = {"max_size": 1 << 20, "compression": None}
+    socket = os.environ.get("VOICE_SOCKET")
+    async with (unix_serve(relay.screen, socket, **options) if socket else
+                serve(relay.screen, "127.0.0.1", int(os.environ.get("VOICE_PORT", "8765")), **options)):
         service = asyncio.create_task(link.run())
         helpers = [asyncio.create_task(relay.watch_link()), asyncio.create_task(link.keep_token_fresh())]
         # どれかが予期せず終わったら、プログラムごと終わらせて再起動に任せる

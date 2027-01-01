@@ -1,15 +1,15 @@
 # iPad の声の中継
 
-iPad の画面(`/panel/`)の声を、Muse につなぐプログラムです。NAS の上で、`home-assistant` の隣のコンテナとして動きます。入れ方と使い方は[リポジトリの README](../../README.md#ipad-で使う) にあります。
+iPad の画面(`/panel/`)の声を、Muse につなぐプログラムです。`home-assistant` のイメージに入っていて、`home-assistant` が動かします。入れ方と使い方は[リポジトリの README](../../README.md#ipad-で使う) にあります。
 
 ```
-iPad のブラウザ ── HTTPS ── home-assistant(/api/voice)── 中継 ── Muse ── MCP で家電を操作
+iPad のブラウザ ── HTTPS ── home-assistant(/api/voice)── ソケット ── 中継 ── Muse ── MCP で家電を操作
 ```
 
 - 「Hey Muse」の検出は iPad の中で行う。気づくまで、音は iPad の外に出ない
 - 中継は、登録した声かを確かめ、1つの用件が済んだら通話を切る。切り方は [Watcher の one_turn.h](../watcher/one_turn.h) と同じ
 - 声の登録で保存するのは、声の特徴を表す数字だけ。録音は残さない
-- **認証はない**ので、中継のポートは公開しない。`home-assistant` は、同じサーバーの画面から来た接続だけを通す
+- **認証はない**ので、ポートは開かず、コンテナの中のソケットで待つ。`home-assistant` は、同じサーバーの画面から来た接続だけを通す
 
 模擬の Muse と合成音声でだけ試していて、iPad の実機、実際の Muse、人の声ではまだ確かめていません。
 
@@ -18,6 +18,8 @@ iPad のブラウザ ── HTTPS ── home-assistant(/api/voice)── 中継
 - `relay.py` 画面と Muse の間のやり取り
 - `one_turn.py` マイクを閉じるときと、通話を切るときの判断
 - `voices.py` 声の登録と判定
+- `register.ps1` `register.py` PC で Muse に登録し、HTTPS で中継に移す
+- `Dockerfile` 部品だけを入れた土台のイメージ(`ghcr.io/syudead/home-assistant:voice-base`)
 - `../../web/static/panel/` 画面。`voice.js` は DOM を使わないので、マイクと検出器を差し替えれば別のアプリでも使える
 
 ## 画面との取り決め
@@ -35,6 +37,7 @@ WebSocket 1本で、文字のメッセージは JSON、バイナリは 16ビッ�
 | `enroll-cancel` | | 登録をやめる |
 | `enroll-save` | `name` | 6つの声を、この名前で保存する |
 | `remove` | `id` | 登録した声を消す |
+| `pair` | `identity` `pairing` `sdk_token` | Muse への登録を渡す。まだ登録がないときだけ受け取り、`paired` の `problem` で答える |
 | `settings` | `only` `level` | 登録した声だけに反応するか、判定の厳しさ(1〜5) |
 
 中継から届くもの:

@@ -104,7 +104,7 @@ async function run(name, n) {
   let browser;
   const errors = [];
   try {
-    children.push(spawn(panel, ["-addr", `127.0.0.1:${port}`, "-voice", `http://127.0.0.1:${port + 1}`]));
+    children.push(spawn(panel, ["-addr", `127.0.0.1:${port}`, "-voice", `127.0.0.1:${port + 1}`]));
     await t.startRelay();
     browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
       `--use-file-for-fake-audio-capture=${path.join(work, `mic-${name}.wav`)}%noloop`, "--autoplay-policy=no-user-gesture-required"] });

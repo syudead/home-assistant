@@ -257,6 +257,30 @@ class FakeVoices(Voices):
         return v / np.linalg.norm(v)
 
 
+def test_pairing_is_taken_once(state):
+    """PC で済ませた登録を受け取るのは、登録がないときだけ。"""
+    new = {"t": "pair", "identity": {"mac": "02:11:22:33:44:55"}, "sdk_token": "mgst_" + "A" * 43,
+           "pairing": {**config.load_json(config.PAIRING_FILE), "access_token": "b"}}
+
+    async def body(screen, relay):
+        stopped = []
+        relay.stop = lambda: stopped.append(1)
+        await screen.send(**new)
+        assert "もう" in (await screen.until("paired"))["problem"] and not stopped
+        config.delete_json(config.PAIRING_FILE)
+        for broken in ({"pairing": {}}, {"sdk_token": "x"}, {"identity": None}):
+            screen.messages.clear()
+            await screen.send(**{**new, **broken})
+            assert (await screen.until("paired"))["problem"] and not (state / config.PAIRING_FILE).exists()
+        screen.messages.clear()
+        await screen.send(**new)
+        assert (await screen.until("paired"))["problem"] is None
+        await asyncio.sleep(0.7)
+        assert stopped and config.pairing_state()[0] == config.VALID and config.sdk_token() == new["sdk_token"]
+        assert config.pairing_state()[1]["access_token"] == "b"
+    scenario(state, Muse(), body)
+
+
 def test_only_registered_voices(state):
     muse = Muse()
     voices = FakeVoices(state)

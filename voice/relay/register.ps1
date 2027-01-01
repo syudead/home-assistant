@@ -1,0 +1,37 @@
+﻿# iPad の画面の声を、Muse に登録する。この PC の Bluetooth で登録し、HTTPS で home-assistant に移す。NAS へのログインは要らない。
+# SDK トークンはユーザー環境変数 MUSE_SDK_TOKEN から読み、画面や引数には出さない。
+param(
+    [Parameter(Mandatory)][ValidatePattern('^https://[A-Za-z0-9.-]+(:\d+)?/?$')]
+    [string]$Site       # home-assistant を開くときの HTTPS のアドレス
+)
+$ErrorActionPreference = 'Stop'
+if ($PSVersionTable.PSVersion.Major -gt 5) {        # Bluetooth の API は、標準の Windows PowerShell からしか使えない
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Site $Site
+    exit $LASTEXITCODE
+}
+$voice = Split-Path $PSScriptRoot
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$voice\pc.ps1" -PrepareOnly
+if ($LASTEXITCODE) { throw '登録に使うものを用意できませんでした' }
+. "$voice\common.ps1"
+. "$voice\bridge.ps1"
+
+# PC の音声端末(pc.ps1)の登録とは別にする。移し終えたら消す
+$state = "$root\panel-state"
+$env:MUSEGADGET_STATE_DIR = $state
+$env:VOICE_NAME = '家の画面'
+if (-not (Test-Path "$state\pairing.json")) {
+    $token = Get-MuseSdkToken
+    $problem = [MuseBridge]::Problem()
+    if ($problem) { throw "登録できません: $problem" }
+    $info = New-Object Diagnostics.ProcessStartInfo $python, "`"$voice\windows.py`" pair"
+    if (-not (Invoke-MusePairing $info $token -Done 'result paired' -Prepare { param($to) $to.WriteLine($token) })) {
+        throw '登録できませんでした。もう一度実行してください'
+    }
+}
+# トークンは使うたびに新しくなるので、渡したあとは、この PC に残さない
+& $python "$PSScriptRoot\register.py" $state $Site.TrimEnd('/') | ForEach-Object {
+    if ($_ -eq 'MOVED') { Remove-Item $state -Recurse -Force }
+    Write-Host $_
+}
+if ($LASTEXITCODE) { throw '最後まで確かめられませんでした。上の表示を見てください' }
+Write-Host "できました。iPad では $($Site.TrimEnd('/'))/panel/ を開いてください"

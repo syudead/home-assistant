@@ -14,7 +14,7 @@ from musegadget import config
 
 logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
 folder, model = sys.argv[1], (sys.argv[2:] or [""])[0]
-os.environ.update({config.STATE_DIR_ENV: folder, "VOICE_MODEL": model, "VOICE_HOST": "127.0.0.1"})
+os.environ.update({config.STATE_DIR_ENV: folder, "VOICE_MODEL": model})
 sys.path.insert(0, os.environ["SDK_TESTS"])
 import relay  # noqa: E402
 
