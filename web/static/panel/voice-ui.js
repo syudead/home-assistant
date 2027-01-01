@@ -76,7 +76,7 @@ export async function startVoice({ store, standby }) {
   let done = false;
 
   function renderPage() {
-    const s = voice.server ?? { voices: [], only: true, level: 3, match: false };
+    const s = voice.server ?? { voices: [], only: false, level: 3, match: false };
     const say = [];
     if (step?.naming) {
       say.push(el("div", { class: "phrase" }, "だれの声ですか?"), el("div", { class: "stack" },
@@ -88,7 +88,7 @@ export async function startVoice({ store, standby }) {
         button("やめる", () => { stopStep(); renderPage(); }));
     } else {
       const problem = !voice.on ? voice.problem || "マイクを使っていません" : !s.match ? (voice.server ? "この NAS では声の判定を使えません" : muse()) : "";
-      say.push(el("div", { class: "phrase" }, done ? "登録しました" : s.voices.length ? "" : "声を登録すると、\nテレビや来客の声に\n反応しなくなります"),
+      say.push(el("div", { class: "phrase" }, done ? "登録しました" : s.voices.length ? "" : "登録しなくても、\nだれの声でも使えます"),
         problem ? el("div", { class: "sub" }, problem) : null,
         !voice.on ? button("マイクを使う", () => { remember(true); voice.start(); }, { class: "main" })
           : button(s.voices.length ? "声を追加" : "登録を始める", begin, { class: "main", disabled: !s.match || s.voices.length >= 4 }));
@@ -96,8 +96,11 @@ export async function startVoice({ store, standby }) {
     const level = el("input", { type: "range", min: "1", max: "5", value: String(s.level), "aria-label": "判定の厳しさ", "data-key": "level", onchange: (e) => voice.settings(s.only, Number(e.target.value)) });
     const side = [
       row("「Hey Muse」を聞く", toggle("「Hey Muse」を聞く", voice.on, (on) => { remember(on); if (on) voice.start(); else voice.stop(); })),
-      row("登録した声だけに反応", toggle("登録した声だけに反応", s.only, (on) => voice.settings(on, s.level))),
-      el("div", { class: "field" }, el("div", {}, "判定の厳しさ"), level),
+      row("登録した声だけに反応", toggle("登録した声だけに反応", s.only, (on) => {
+        if (on && !s.voices.length) { toast("先に声を登録してください"); return renderPage(); }
+        voice.settings(on, s.level);
+      })),
+      s.only ? el("div", { class: "field" }, el("div", {}, "判定の厳しさ"), level) : null,
       ...s.voices.map((v) => row(v.name, button("削除", () => confirm(`「${v.name}」の声を削除しますか?`) && voice.remove(v.id), { class: "danger", "data-key": `remove-${v.id}` }))),
       row("Muse", el("span", { class: "sub" }, muse() || "つながっています")),
     ];

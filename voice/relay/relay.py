@@ -41,8 +41,22 @@ MATCH_LONGEST = SECOND * 5 // 2     # 検出のあと、これだけ聞いても
 MATCH_SURE = 0.05                   # 「Hey Muse」だけで通すときは、これだけ厳しくする
 HELD = SECOND * 5 // 2             # 何か言われるまでは送らず、これだけためておく
 LONGEST_WAITING = SECOND * 60       # つながるまでためておく音の上限
+CALLER_DB, MOST_GAIN = -24.0, 30.0  # 呼んだ人の声がこの大きさになるように、音を大きくする。通話の間は変えない
 AUDIBLE = 300                       # SDK と同じ、音があるとみなす大きさ
 TAIL, TAIL_ASKED, STALL, UNFINISHED = 1.5, 0.3, 6.0, 15.0   # 返事の音の終わりの決め方。watcher/one_turn.h を参照
+
+
+def louder(pcm, db):
+    """音を db だけ大きくする。"""
+    if db <= 0:
+        return pcm
+    x = np.frombuffer(pcm, "<i2").astype(np.float32) * 10 ** (db / 20)
+    return np.clip(np.round(x), -32768, 32767).astype("<i2").tobytes()
+
+
+def detected(m):
+    """画面の検出器の数字。score は「Hey Muse」らしさ、rise は部屋の音より何 dB 大きかったか。"""
+    return {k: round(float(m[k]), 2) for k in ("score", "rise", "room") if m.get(k) is not None}
 
 
 class Microphone:
@@ -117,9 +131,12 @@ class Speaker:
 class Call:
     """1回の呼びかけ。"""
 
-    def __init__(self, relay, send, *, wake, before, latency):
+    def __init__(self, relay, send, *, wake, before, latency, room=None):
         self.relay, self.send, self.wake = relay, send, wake
         self._latency = latency
+        self._room = room           # 呼ばれる前の部屋の音(dBFS)。画面が長く聞いて測ったもの
+        self.gain = 0.0 if wake else relay.gain
+        self.levels = None          # 呼んだ人の声と部屋の音(dBFS)
         self._before = before       # 検出より前の音が、あと何バイト届くか
         self._early = b""
         self._after = bytearray()   # 検出よりあとの音。声の判定が終わるまでだけためる
@@ -149,6 +166,7 @@ class Call:
             self._start(now)
         if not pcm:
             return
+        pcm = louder(pcm, self.gain)
         if self._matching:
             self._after += pcm
             self._got.set()
@@ -164,9 +182,18 @@ class Call:
     def _start(self, now):
         db = levels_db(self._early[-SECOND:])
         smooth = np.convolve(db, np.ones(3) / 3, "valid") if len(db) >= 3 else db
-        room = levels_db(self._early[:-SECOND])
-        self.turn = OneTurn(now, float(smooth.max()) if len(smooth) else -100.0,
-                            float(np.percentile(room, 80)) if len(room) else -100.0)
+        caller = float(smooth.max()) if len(smooth) else -100.0
+        room = self._room
+        if room is None:
+            before = levels_db(self._early[:-SECOND])
+            room = float(np.percentile(before, 80)) if len(before) else -100.0
+        # 離れた声や、iPad のマイクのように小さい音のままでは、声とみなせず、Muse も聞き取りにくい。
+        # 呼んだ人の声に合わせて全部を同じだけ大きくするので、テレビの音との差は変わらない
+        if self.wake:
+            self.levels = caller, room
+            self.gain = self.relay.gain = min(MOST_GAIN, max(0.0, CALLER_DB - caller))
+        self._early = louder(self._early, self.gain)
+        self.turn = OneTurn(now, caller + self.gain, room + self.gain)
         seed = self._early[-SEED:]
         for i, value in enumerate(tail := levels_db(seed)):
             self.turn.sound(now - (len(tail) - i) * 0.02, float(value))
@@ -189,7 +216,8 @@ class Call:
                 self._got.clear()
                 await self._got.wait()
             heard = self._early[-MATCH_BEFORE:] + bytes(self._after)
-            self.score = await asyncio.to_thread(voices.score, heard)
+            caller, room = self.levels
+            self.score = await asyncio.to_thread(voices.score, heard, caller - room)
             if self.score >= (MATCH_SURE if need == 0 else 0):
                 return True
             # 話し終わったあとは、もう手がかりが増えない
@@ -300,6 +328,9 @@ class Relay:
     def __init__(self, link, voices):
         self.link, self.voices = link, voices
         self.calling = None
+        self.mic = None         # 画面のマイクの音の大きさ(mic)
+        self.gain = 0.0         # 直前の呼びかけに合わせた大きさ。ボタンで始めたときに使う
+        self.recent = collections.deque(maxlen=50)     # 声が届かない理由を調べるための数字。話した内容は残さない
         self.stop = lambda: None
         self.screens = set()
 
@@ -411,6 +442,9 @@ class Relay:
                 self.calling = None
                 score = "" if call.score is None else f"、声の判定 {call.score:+.2f}"
                 log.info("通話 %.1f 秒、%s%s", time.monotonic() - began, why, score)
+                self.recent.append({"at": int(time.time()), "why": why, "seconds": round(time.monotonic() - began, 1),
+                                    "gain": round(call.gain, 1), "levels": call.levels and [round(v, 1) for v in call.levels],
+                                    "match": call.score and round(call.score, 2), "heard": bool(call.turn and call.turn.spoke), **call.detected})
                 send({"t": "end", "why": why, **({"error": error} if error else {})})
 
         try:
@@ -431,10 +465,19 @@ class Relay:
                         send({"t": "end", "why": "busy", "error": "ほかの画面で通話中です" if self.calling else
                               "Muse に登録していません" if self.muse() == "unpaired" else "Muse につながっていません"})
                         continue
-                    call = Call(self, send, wake=bool(m.get("wake")), before=int(m.get("before", 0)),
+                    room = m.get("room")
+                    call = Call(self, send, room=None if room is None else min(0.0, max(-100.0, float(room))), wake=bool(m.get("wake")), before=int(m.get("before", 0)),
                                 latency=min(1.0, max(0.05, float(m.get("latency", 0.2)))))
+                    call.detected = detected(m)
                     self.calling = call
                     task = asyncio.create_task(talk(call))
+                elif kind == "missed":
+                    self.recent.append({"at": int(time.time()), "why": "missed", **detected(m)})
+                elif kind == "mic":
+                    self.mic = {"at": int(time.time()), **{k: round(v, 1) if isinstance(v, float) else v for k, v in m.items()
+                                if k in ("room", "loudest", "gain", "echo", "noise", "auto", "rate") and isinstance(v, (int, float))}}
+                elif kind == "recent":
+                    send({"t": "recent", "mic": self.mic, "recent": list(self.recent)})
                 elif kind == "hangup":
                     if task:
                         task.cancel()

@@ -49,7 +49,41 @@ export class Resampler {
   }
 }
 
-export const toInt16 = (x) => Int16Array.from(x, (v) => Math.max(-1, Math.min(1, v)) * 32767);
+export const toInt16 = (x) => Int16Array.from(x, (v) => Math.round(Math.max(-1, Math.min(1, v)) * 32767));
+
+export const decibels = (x) => 10 * Math.log10(x.reduce((s, v) => s + v * v, 0) / x.length + 1e-12);
+
+// マイクの音を、静かなときの大きさを目安に大きくする。
+// iPad のブラウザから届く音はとても小さく、そのまま 16 ビットにすると、離れた声は粗くなって検出器に届かない。
+// 声の大きさでは変えないので、近い声と遠いテレビの差はそのまま残る。
+export class Gain {
+  static ROOM = -58;        // 静かなときを、この大きさにする
+  static MOST = 45;
+  static STEP_DB = 4;       // これより小さい違いでは変えない
+  db = 20;
+  #sum = []; #rooms = [];
+
+  // 20 ミリ秒ほどの音から、静かなときの大きさを覚える。大きさを変えたら、その差(dB)を返す
+  learn(x) {
+    this.#sum.push(decibels(x));
+    if (this.#sum.length < 25) return 0;
+    this.#rooms.push(this.#sum.reduce((a, b) => a + b) / this.#sum.length);
+    this.#sum = [];
+    if (this.#rooms.length > 60) this.#rooms.shift();
+    if (this.#rooms.length < 3) return 0;
+    this.room = [...this.#rooms].sort((a, b) => a - b)[Math.floor(this.#rooms.length / 5)];
+    const db = Math.min(Gain.MOST, Math.max(0, Gain.ROOM - this.room)), by = db - this.db;
+    if (Math.abs(by) < Gain.STEP_DB) return 0;
+    this.db = db;
+    return by;
+  }
+
+  // 大きすぎるところは、つぶさずに丸める
+  run(x) {
+    const k = 10 ** (this.db / 20);
+    return x.map((v) => { const y = v * k, a = Math.abs(y); return a < 0.6 ? y : Math.sign(y) * (0.6 + 0.4 * Math.tanh((a - 0.6) / 0.4)); });
+  }
+}
 
 export class Audio {
   // onBlock(音, 標本化周波数) は約 20 ミリ秒ごと、onStop(理由) は続けられなくなったときに呼ぶ
@@ -94,6 +128,11 @@ export class Audio {
   // 触るまで音を使えないブラウザがある
   resume() { this.context?.resume(); }
   get blocked() { return this.context?.state === "suspended"; }
+  // ブラウザが頼んだとおりに音を渡しているかを、あとで調べるため
+  get settings() {
+    const { echoCancellation, noiseSuppression, autoGainControl } = this.stream?.getAudioTracks()[0]?.getSettings() ?? {};
+    return { echo: echoCancellation, noise: noiseSuppression, auto: autoGainControl, rate: this.context?.sampleRate };
+  }
   get latency() { return CUSHION + (this.context?.outputLatency || this.context?.baseLatency || 0.05); }
 
   play(bytes) {

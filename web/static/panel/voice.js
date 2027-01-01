@@ -1,10 +1,11 @@
 // 声のやり取り。画面には触れない。ネイティブの殻に移すときは、audio.js と wake-word.js の代わりを渡せばよい。
 // 中継との取り決めは voice/relay/README.md にある。
 
-import { Audio, Resampler, toInt16 } from "./audio.js";
+import { Audio, Gain, Resampler, decibels, toInt16 } from "./audio.js";
 import { WakeWord, WAKE_RATE } from "./wake-word.js";
 
 const MUSE_RATE = 24000;
+const REPORT_MS = 60_000;
 const BEFORE_SECONDS = 1.8; // 検出より前にさかのぼって送る長さ。声の判定に「Hey Muse」が要る
 
 // 出来事: change(状態が変わった)、call({state})、heard(文)、said(文)、end({why, error})、enrolled({index, problem})、level(大きさ)
@@ -16,6 +17,7 @@ export class Voice extends EventTarget {
   #enrolling = false;
   #recent = [];
   #retry = 1000;
+  gain = new Gain();
 
   constructor({ audio = Audio, wakeWord = WakeWord } = {}) {
     super();
@@ -51,7 +53,10 @@ export class Voice extends EventTarget {
       await this.audio.start();
       this.on = true;
       this.wake = null;
-      try { this.wake = await this.WakeWord.load(); } catch (err) { this.problem = err.message; } // 押して話すことはできる
+      try {
+        this.wake = await this.WakeWord.load();
+        this.wake.onMissed = (numbers) => this.#send({ t: "missed", ...numbers });
+      } catch (err) { this.problem = err.message; } // 押して話すことはできる
     } catch (err) {
       this.problem = err.message;
     }
@@ -69,12 +74,12 @@ export class Voice extends EventTarget {
   resume() { if (this.on) this.audio.resume(); }
 
   // 押して話し始める。このときは、登録した声かどうかを確かめない
-  call(wake = false) {
+  call(wake = null) {
     if (this.#calling || !this.on) return;
     if (!this.server) return this.#ended({ why: "lost", error: "NAS につながっていません" });
     this.#calling = true;
     const before = wake ? this.#recent : [];
-    this.#send({ t: "call", wake, before: before.reduce((n, b) => n + b.byteLength, 0), latency: this.audio.latency });
+    this.#send({ t: "call", wake: !!wake, ...wake, before: before.reduce((n, b) => n + b.byteLength, 0), latency: this.audio.latency });
     before.forEach((b) => this.ws.send(b));
     this.#recent = [];
   }
@@ -119,7 +124,23 @@ export class Voice extends EventTarget {
     if (!document.hidden) setTimeout(() => this.start(), 2000);
   }
 
-  #hear(x, rate) {
+  // 1分ごとに、マイクの音の大きさだけを知らせる。声が届かない理由を、離れた所から調べるため
+  #report(raw) {
+    this.loudest = Math.max(this.loudest ?? -120, decibels(raw));
+    const now = performance.now();
+    if (now - (this.reported ?? 0) < REPORT_MS) return;
+    this.reported = now;
+    this.#send({ t: "mic", room: this.gain.room, loudest: this.loudest, gain: this.gain.db, ...this.audio.settings });
+    this.loudest = undefined;
+  }
+
+  #hear(raw, rate) {
+    if (!this.#calling && !this.#enrolling) {     // 話している間は変えない
+      const by = this.gain.learn(raw);
+      if (by) this.wake?.shift(by);
+    }
+    this.#report(raw);
+    const x = this.gain.run(raw);
     if (this.rate !== rate) {
       this.rate = rate;
       this.toMuse = new Resampler(rate, MUSE_RATE);
@@ -140,7 +161,8 @@ export class Voice extends EventTarget {
     const longest = BEFORE_SECONDS * MUSE_RATE * 2;
     for (let n = this.#recent.reduce((s, b) => s + b.byteLength, 0); n > longest;) n -= this.#recent.shift().byteLength;
     try {
-      if (this.wake?.feed(forWake)) this.call(true);
+      const wake = this.wake?.feed(forWake);
+      if (wake) this.call(wake);
     } catch (err) {
       this.wake = null;
       this.problem = err.message;
