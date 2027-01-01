@@ -71,6 +71,9 @@ function Restart-Radio([scriptblock]$Is) {
 # Windows が無線機に渡した命令の記録。発信の中身は、ここでしか確かめられない
 $trace = 'HomeAssistantVoiceRadio'
 function Start-Trace([string]$File) {
+    # 前回の記録が残っていると始められず、古い中身を読んでしまう
+    try { & logman.exe stop $trace -ets | Out-Null } catch { }
+    Remove-Item $File -Force -ErrorAction SilentlyContinue
     & logman.exe start $trace -ets -ow -o $File -p '{8a1f9517-3a8c-4a9e-a018-4f17a200f277}' 0xffffffffffffffff 0xff -bs 64 -nb 16 64 -f bincirc -max 16 | Out-Null
     if ($LASTEXITCODE) { Say "trace: logman $LASTEXITCODE" }
 }
