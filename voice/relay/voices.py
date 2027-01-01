@@ -18,6 +18,11 @@ PHRASES = 6
 # 決まった値とは比べない。合成音声26人で試すと、標準の 0.18 では、本人を断ることはほぼなく、別人の約5%を通した。
 MARGINS = (0.30, 0.24, 0.18, 0.13, 0.08)
 LOWEST, HIGHEST = 0.36, 0.66
+# 離れた声は、響きと雑音で本人でも似なくなる。声と部屋の音の差が CLEAR_DB より小さければ、その分だけ緩める。
+# 別人の声も同じだけ似なくなるので、通す割合はあまり変わらない。響きを付けた合成音声22人で、3m 相当の本人を通した割合は
+# 91% → 100%(別人は 1% → 約10%)、5m 相当では 59% → 100%(別人は約13%)。
+CLEAR_DB, FAR_DB, FAR_MARGIN = 28.0, 13.0, 0.18
+FAR_LOWEST = 0.25
 DEFAULT_LEVEL = 3
 
 
@@ -28,9 +33,11 @@ class Voices:
         self._extractor = None
         self._problem = None
         self._draft = {}
-        self.data = {"only": True, "level": DEFAULT_LEVEL, "voices": []}
+        # だれの声でも使えるのが初めの動き。以前の "only" は、選ばなくてもオンだったので読まない
+        self.data = {"registered_only": False, "level": DEFAULT_LEVEL, "voices": []}
         try:
             self.data.update(json.loads(self._path.read_text(encoding="utf-8")))
+            self.data.pop("only", None)
         except FileNotFoundError:
             pass
         try:
@@ -47,13 +54,15 @@ class Voices:
     @property
     def checking(self):
         """登録した声だけに反応するか。まだ誰も登録していなければ、誰の声でも通す。"""
-        return self.available and self.data["only"] and bool(self.data["voices"])
+        return self.available and self.data["registered_only"] and bool(self.data["voices"])
 
-    def _limit(self, voice):
-        return min(HIGHEST, max(LOWEST, voice["own"] - MARGINS[self.data["level"] - 1]))
+    def _limit(self, voice, above_room):
+        far = min(1.0, max(0.0, (CLEAR_DB - above_room) / (CLEAR_DB - FAR_DB)))
+        return min(HIGHEST, max(LOWEST + (FAR_LOWEST - LOWEST) * far,
+                                voice["own"] - MARGINS[self.data["level"] - 1] - FAR_MARGIN * far))
 
     def public(self):
-        return {"match": self.available, "only": self.data["only"], "level": self.data["level"],
+        return {"match": self.available, "only": self.data["registered_only"], "level": self.data["level"],
                 "voices": [{"id": v["id"], "name": v["name"]} for v in self.data["voices"]]}
 
     def _save(self):
@@ -74,10 +83,10 @@ class Voices:
             e = np.array(self._extractor.compute(stream), dtype=np.float32)
         return e / max(1e-6, float(np.linalg.norm(e)))
 
-    def score(self, pcm):
-        """登録した声と、どれだけ余裕を持って同じと言えるか。0 以上なら登録した声とみなす。"""
+    def score(self, pcm, above_room=CLEAR_DB):
+        """登録した声と、どれだけ余裕を持って同じと言えるか。0 以上なら登録した声とみなす。above_room は、声が部屋の音より何 dB 大きいか。"""
         e = self.embed(pcm)
-        return max((float(np.dot(e, np.array(v["features"], np.float32))) - self._limit(v) for v in self.data["voices"]),
+        return max((float(np.dot(e, np.array(v["features"], np.float32))) - self._limit(v, above_room) for v in self.data["voices"]),
                    default=-1.0)
 
     # ---- 登録 ----
@@ -117,7 +126,7 @@ class Voices:
         self._save()
 
     def set(self, only, level):
-        self.data["only"] = bool(only)
+        self.data["registered_only"] = bool(only)
         self.data["level"] = min(len(MARGINS), max(1, int(level)))
         self._save()
 
@@ -145,9 +154,9 @@ def levels_db(pcm):
 def trim(pcm, below=25.0, least=0.4):
     """声のある所だけを切り出す。声が短すぎれば None。"""
     db = levels_db(pcm)
-    if not len(db) or db.max() < -50:
+    if not len(db) or db.max() < -66:      # iPad のマイクの音は小さい
         return None
-    loud = np.flatnonzero(db > max(db.max() - below, -55))
+    loud = np.flatnonzero(db > max(db.max() - below, np.percentile(db, 10) + 6 if db.max() < -50 else -55))
     if len(loud) < least * 50:
         return None
     n = RATE // 50 * 2

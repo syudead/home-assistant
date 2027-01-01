@@ -286,6 +286,7 @@ def test_only_registered_voices(state):
     voices = FakeVoices(state)
 
     async def body(screen, relay):
+        await screen.send(t="settings", only=True, level=3)
         await screen.call(noise(0.8, 20) + voiced(0.8, hz=210), voiced(6, hz=210))
         assert (await screen.until("end"))["why"] == "other voice"
         assert not screen.last("call") and not muse.calls     # 画面にも出さず、Muse にも送らない
@@ -301,6 +302,34 @@ def test_only_registered_voices(state):
     assert len(muse.calls) == 2
 
 
+def test_anyone_can_talk_unless_asked_otherwise(state):
+    (state / "voices.json").write_text('{"only": true, "level": 3, "voices": []}')    # 前の版では、選ばなくてもオンだった
+    voices = FakeVoices(state)
+    assert not voices.checking and voices.public()["only"] is False
+    muse = Muse()
+
+    async def body(screen, relay):
+        await screen.call(noise(0.8, 20) + voiced(0.8, hz=210), voiced(1.5, hz=210) + noise(10, 20))
+        assert (await screen.until("end"))["why"] == "answered"
+    scenario(state, muse, body, voices)
+
+
+def test_a_faint_voice_is_made_louder(state):
+    """離れた声は -50 dBFS ほどで届く。Muse には、近くの声と同じ大きさで渡す。"""
+    muse = Muse()
+
+    async def body(screen, relay):
+        await screen.call(noise(0.8, 4) + voiced(0.8, level=60), noise(0.5, 4) + voiced(1.5, level=60, hz=170) + noise(10, 4))
+        assert (await screen.until("end"))["why"] == "answered"
+        await screen.send(t="missed", score=0.05, rise=3.2, room=-60)
+        await screen.send(t="mic", room=-80.04, loudest=-50, gain=22, echo=False, text="x")
+        await screen.send(t="recent")
+        m = await screen.until("recent")
+        assert [r["why"] for r in m["recent"]] == ["answered", "missed"]
+        assert m["recent"][0]["gain"] > 20 and "text" not in m["mic"] and m["mic"]["room"] == -80.0
+    scenario(state, muse, body)
+
+
 @pytest.mark.skipif(not MODEL, reason="SPEAKER_MODEL がない")
 def test_register_and_match_real_voices(state):
     """本物のモデルで、録音の声を登録し、別の声を断る。"""
@@ -314,7 +343,9 @@ def test_register_and_match_real_voices(state):
     assert voices.learn(0, noise(2, 5)) == "声が聞こえませんでした"
     assert not voices.finish("自分")
     assert [voices.learn(i, p) for i, p in enumerate(parts)] == [None] * PHRASES
-    assert voices.finish("自分") and voices.checking
+    assert voices.finish("自分") and not voices.checking      # 登録しても、オンにするまでは、だれの声でも通す
+    voices.set(True, 3)
+    assert voices.checking
     assert voices.score(parts[2]) > 0.1
     assert voices.score(voiced(2, hz=250)) < -0.1
     again = Voices(state, MODEL)

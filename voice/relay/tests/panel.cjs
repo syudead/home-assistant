@@ -50,6 +50,8 @@ const tests = {
     await until("6つ録れる", () => t.page.getByText("だれの声ですか?").isVisible(), 45);
     await t.page.getByRole("button", { name: "自分", exact: true }).click();
     await until("登録", () => t.page.getByText("登録しました").isVisible());
+    await t.page.getByLabel("登録した声だけに反応").click();     // 初めは、だれの声でも通す
+    await until("オンになる", () => t.page.locator('[aria-label="登録した声だけに反応"][aria-checked="true"]').isVisible());
     await t.shot("registered");
     await t.page.getByLabel("戻る").click();
     // 録音の続き: 別の人の「Hey Muse」、本人の「Hey Muse」
