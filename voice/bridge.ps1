@@ -6,6 +6,7 @@ using System;
 using System.IO;
 using System.Threading;
 using Windows.Devices.Bluetooth;
+using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Foundation;
 using Windows.Storage.Streams;
@@ -20,7 +21,8 @@ public class MuseBridge
     GattServiceProvider provider;
     GattLocalCharacteristic tx;
     TextWriter toDevice;
-    Timer watch;
+    Timer watch, late;
+    BluetoothLEAdvertisementPublisher mark;
     volatile bool closed;
     readonly object gate = new object();
 
@@ -89,6 +91,21 @@ public class MuseBridge
             try { provider.StartAdvertising(options); }
             catch (Exception e) { Console.WriteLine("発信をやり直せません: " + e.Message); }
         }, null, 3000, 3000);
+        // SDK の端末は「未登録」の印も発信する。Windows では同じ発信に入れられないので、1分たってもつながらなければ、別に出してみる
+        late = new Timer(delegate
+        {
+            if (closed || tx.SubscribedClients.Count > 0) return;
+            try
+            {
+                var flag = new DataWriter();
+                flag.WriteByte(0);
+                mark = new BluetoothLEAdvertisementPublisher();
+                mark.Advertisement.ManufacturerData.Add(new BluetoothLEManufacturerData(0xFFFF, flag.DetachBuffer()));
+                mark.Start();
+                Console.WriteLine("「未登録」の印も発信しています。そのまま端末の追加の画面を見ていてください");
+            }
+            catch (Exception e) { Console.WriteLine("「未登録」の印を発信できません: " + e.Message); }
+        }, null, 60000, Timeout.Infinite);
     }
 
     void OnWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
@@ -126,9 +143,13 @@ public class MuseBridge
 
     public void Close()
     {
+        if (closed) return;     // 登録できたときは2度呼ばれる
         closed = true;
         if (watch != null) watch.Dispose();
-        if (provider != null) provider.StopAdvertising();
+        if (late != null) late.Dispose();
+        // 発信していないときに止めようとすると、例外になる
+        try { if (mark != null) mark.Stop(); } catch (Exception) { }
+        try { if (provider != null) provider.StopAdvertising(); } catch (Exception) { }
     }
 }
 '@
@@ -147,9 +168,9 @@ $compiler.ReferencedAssemblies.AddRange(@(
 Add-Type -TypeDefinition $source -CompilerParameters $compiler
 
 # 端末のプログラムを起動し、登録が終わるまでスマートフォンとの間を中継する。
-# Prepare には、先に送るものがあれば書く。Done の行が来たら成功とする。
+# Prepare には、先に送るものがあれば書く。Check は、発信を始めたあと、案内を出す前に呼ぶ。Done の行が来たら成功とする。
 function Invoke-MusePairing {
-    param([Diagnostics.ProcessStartInfo]$Info, [string]$Token, [string]$Done, [scriptblock]$Prepare)
+    param([Diagnostics.ProcessStartInfo]$Info, [string]$Token, [string]$Done, [scriptblock]$Prepare, [scriptblock]$Check)
     $utf8 = [Text.UTF8Encoding]::new($false)
     $Info.UseShellExecute = $false
     $Info.RedirectStandardInput = $true
@@ -171,6 +192,7 @@ function Invoke-MusePairing {
                 'token?' { $toDevice.WriteLine($Token); $toDevice.Flush() }
                 'name' {
                     $bridge.Advertise()
+                    if ($Check) { & $Check }
                     Write-Host "Muse アプリで端末の追加を開き、$value(または $env:COMPUTERNAME)を選んでください(10分以内)"
                 }
                 'tx' { $bridge.Notify($value) }
