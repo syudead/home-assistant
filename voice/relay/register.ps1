@@ -23,6 +23,16 @@ if (-not (Test-Path "$state\pairing.json")) {
     $token = Get-MuseSdkToken
     $problem = [MuseBridge]::Problem()
     if ($problem) { throw "登録できません: $problem" }
+    # 端末の名前で発信する。無線機の名前を変えるので、ここだけ管理者の許可が要る
+    $name = & $python -c "import sys; sys.path.insert(0, sys.argv[1]); import windows; from musegadget import identity; print(identity.load_or_create().ble_name)" $voice
+    if ($LASTEXITCODE -or $name -cnotmatch '^MuseGadget[0-9A-F]{6}$') { throw '端末の名前を決められませんでした' }
+    $log = "$root\radio-name.log"
+    Set-Content $log '' -NoNewline
+    Write-Host 'Bluetooth の名前を登録の間だけ変えます。管理者の許可を求められたら「はい」を押してください(Bluetooth が数秒切れます)'
+    Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        "`"$PSScriptRoot\radio_name.ps1`"", '-Name', $name, '-For', $PID, '-Log', "`"$log`""
+    for ($i = 0; $i -lt 90 -and (Get-Content $log -Raw -Encoding UTF8) -notmatch 'READY|FAILED'; $i++) { Start-Sleep 1 }
+    if ((Get-Content $log -Raw -Encoding UTF8) -notmatch 'READY') { throw "Bluetooth の名前を変えられませんでした: $(Get-Content $log -Raw -Encoding UTF8)" }
     $info = New-Object Diagnostics.ProcessStartInfo $python, "`"$voice\windows.py`" pair"
     if (-not (Invoke-MusePairing $info $token -Done 'result paired' -Prepare { param($to) $to.WriteLine($token) })) {
         throw '登録できませんでした。もう一度実行してください'

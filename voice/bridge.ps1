@@ -74,6 +74,10 @@ public class MuseBridge
         options.IsConnectable = true;
         options.IsDiscoverable = true;
         provider.StartAdvertising(options);
+        // 始まるまで少しかかる。始まらなければ、スマートフォンからは見えない
+        for (int i = 0; i < 50 && provider.AdvertisementStatus != GattServiceProviderAdvertisementStatus.Started; i++) Thread.Sleep(100);
+        if (provider.AdvertisementStatus != GattServiceProviderAdvertisementStatus.Started)
+            throw new Exception("Bluetooth で発信できません: " + provider.AdvertisementStatus);
     }
 
     void OnWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
