@@ -20,6 +20,8 @@ public class MuseBridge
     GattServiceProvider provider;
     GattLocalCharacteristic tx;
     TextWriter toDevice;
+    Timer watch;
+    volatile bool closed;
     readonly object gate = new object();
 
     static T Wait<T>(IAsyncOperation<T> operation)
@@ -68,16 +70,25 @@ public class MuseBridge
         tx.SubscribedClientsChanged += OnSubscribers;
     }
 
+    bool Started { get { return provider.AdvertisementStatus == GattServiceProviderAdvertisementStatus.Started; } }
+
     public void Advertise()
     {
         var options = new GattServiceProviderAdvertisingParameters();
         options.IsConnectable = true;
         options.IsDiscoverable = true;
         provider.StartAdvertising(options);
-        // 始まるまで少しかかる。始まらなければ、スマートフォンからは見えない
-        for (int i = 0; i < 50 && provider.AdvertisementStatus != GattServiceProviderAdvertisementStatus.Started; i++) Thread.Sleep(100);
-        if (provider.AdvertisementStatus != GattServiceProviderAdvertisementStatus.Started)
-            throw new Exception("Bluetooth で発信できません: " + provider.AdvertisementStatus);
+        // 始まった直後に一度止まることがあるので、3秒続いたら始まったとみなす。止まったままなら、スマートフォンからは見えない
+        int steady = 0;
+        for (int i = 0; i < 150 && steady < 30; i++) { Thread.Sleep(100); steady = Started ? steady + 1 : 0; }
+        if (steady < 30) throw new Exception("Bluetooth で発信できません: " + provider.AdvertisementStatus);
+        watch = new Timer(delegate
+        {
+            if (closed || Started || tx.SubscribedClients.Count > 0) return;
+            Console.WriteLine("Bluetooth の発信が止まったので、やり直します: " + provider.AdvertisementStatus);
+            try { provider.StartAdvertising(options); }
+            catch (Exception e) { Console.WriteLine("発信をやり直せません: " + e.Message); }
+        }, null, 3000, 3000);
     }
 
     void OnWrite(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
@@ -115,6 +126,8 @@ public class MuseBridge
 
     public void Close()
     {
+        closed = true;
+        if (watch != null) watch.Dispose();
         if (provider != null) provider.StopAdvertising();
     }
 }

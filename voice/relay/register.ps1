@@ -31,8 +31,9 @@ if (-not (Test-Path "$state\pairing.json")) {
     Write-Host 'Bluetooth の名前を登録の間だけ変えます。管理者の許可を求められたら「はい」を押してください(Bluetooth が数秒切れます)'
     Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         "`"$PSScriptRoot\radio_name.ps1`"", '-Name', $name, '-For', $PID, '-Log', "`"$log`""
-    for ($i = 0; $i -lt 90 -and (Get-Content $log -Raw -Encoding UTF8) -notmatch 'READY|FAILED'; $i++) { Start-Sleep 1 }
-    if ((Get-Content $log -Raw -Encoding UTF8) -notmatch 'READY') { throw "Bluetooth の名前を変えられませんでした: $(Get-Content $log -Raw -Encoding UTF8)" }
+    # Get-Content -Raw は空のファイルに何も返さず、-notmatch が成り立たなくなるので使わない
+    for ($i = 0; $i -lt 90 -and [IO.File]::ReadAllText($log) -notmatch 'READY|FAILED'; $i++) { Start-Sleep 1 }
+    if ([IO.File]::ReadAllText($log) -notmatch 'READY') { throw "Bluetooth の名前を変えられませんでした: $[IO.File]::ReadAllText($log)" }
     $info = New-Object Diagnostics.ProcessStartInfo $python, "`"$voice\windows.py`" pair"
     if (-not (Invoke-MusePairing $info $token -Done 'result paired' -Prepare { param($to) $to.WriteLine($token) })) {
         throw '登録できませんでした。もう一度実行してください'
