@@ -1,6 +1,6 @@
 // paneltest は、模擬の家電で iPad の画面を開くためのものです。実際の家電は動きません。
 //
-//	go run ./web/paneltest [-addr 127.0.0.1:8124] [-voice http://127.0.0.1:8765]
+//	go run ./web/paneltest [-addr 127.0.0.1:8124] [-voice 127.0.0.1:8765]
 package main
 
 import (
@@ -8,8 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/syudead/home-assistant/device"
@@ -87,18 +87,15 @@ func main() {
 	relay := flag.String("voice", "", "声の中継のアドレス")
 	dimmable := flag.Bool("dimmable", true, "明るさを数字で変えられる照明にする")
 	flag.Parse()
-	var voice *url.URL
+	var voice func(context.Context) (net.Conn, error)
 	if *relay != "" {
-		var err error
-		if voice, err = url.Parse(*relay); err != nil {
-			log.Fatal(err)
-		}
+		voice = func(ctx context.Context) (net.Conn, error) { return new(net.Dialer).DialContext(ctx, "tcp", *relay) }
 	}
 	fake := home(*dimmable)
 	hub := device.NewHub()
 	hub.Add("fake", "模擬", recorder{fake})
 	mux := http.NewServeMux()
-	mux.Handle("/", web.New(hub, nil, "", voice, nil).Handler())
+	mux.Handle("/", web.New(hub, nil, "", voice).Handler())
 	mux.HandleFunc("GET /sent", func(w http.ResponseWriter, _ *http.Request) { // 送られた操作を試験から見る
 		for _, s := range fake.Sends {
 			fmt.Fprintf(w, "%s %+v\n", s.ID, s.Command)

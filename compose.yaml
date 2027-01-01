@@ -8,23 +8,8 @@ services:
     hostname: home-assistant
     environment:
       NATURE_REMO_TOKEN: ${NATURE_REMO_TOKEN:?Nature Remo のトークンを設定してください}
-      VOICE_RELAY: ${VOICE_RELAY:-}
-      SITE: ${SITE:-}   # リバースプロキシ越しに開くときのアドレス。例: https://home.example.com
     ports:
       - "8123:8123"
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-
-  # iPad の画面の声を Muse につなぐ中継。deploy-qnap.ps1 -Voice が、Muse への登録を ./voice-state に置いて有効にする。
-  # 認証がないので、ポートは公開しない。画面からは home-assistant を通して届く。
-  voice:
-    image: ghcr.io/syudead/home-assistant:voice
-    profiles: [voice]
-    volumes:
-      - ./voice-state:/state
-    tmpfs: [/tmp]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

@@ -22,7 +22,7 @@ func serve(t *testing.T) (*devicetest.Fake, *httptest.Server) {
 	fake := devicetest.New()
 	hub := device.NewHub()
 	hub.Add("fake", "模擬", fake)
-	srv := httptest.NewServer(web.New(hub, nil, "home-assistant", nil, nil).Handler())
+	srv := httptest.NewServer(web.New(hub, nil, "home-assistant", nil).Handler())
 	t.Cleanup(srv.Close)
 	return fake, srv
 }

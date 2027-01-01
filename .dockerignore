@@ -9,3 +9,5 @@
 !mcpserver
 !remo
 !web
+!voice/terminal.py
+!voice/relay/*.py

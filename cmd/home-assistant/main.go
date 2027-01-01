@@ -2,12 +2,13 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/syudead/home-assistant/integrations"
@@ -26,16 +27,10 @@ func main() {
 	if err != nil {
 		log.Println("ホスト名を取得できません:", err)
 	}
-	var voice *url.URL
-	if v := os.Getenv("VOICE_RELAY"); v != "" { // 声の中継。例: http://voice:8765
-		if voice, err = url.Parse(v); err != nil || voice.Host == "" {
-			log.Fatalf("VOICE_RELAY %q が正しくありません", v)
-		}
-	}
-	var site *url.URL
-	if v := os.Getenv("SITE"); v != "" { // リバースプロキシ越しに開くときのアドレス。例: https://home.example.com
-		if site, err = url.Parse(v); err != nil || site.Host == "" {
-			log.Fatalf("SITE %q が正しくありません", v)
+	var voice func(context.Context) (net.Conn, error)
+	if program := os.Getenv("VOICE_RELAY"); program != "" { // 声の中継のプログラム。x86-64 と ARM64 のイメージに入っている
+		if voice, err = startVoice(program, filepath.Join(os.Getenv("HOME_ASSISTANT_DATA"), "voice")); err != nil {
+			log.Println("声の中継を動かせません:", err)
 		}
 	}
 	ln, err := net.Listen("tcp", *addr)
@@ -44,7 +39,7 @@ func main() {
 	}
 	log.Printf("http://%s で起動しました", ln.Addr())
 	srv := &http.Server{
-		Handler:           web.New(hub, connections, hostname, voice, site).Handler(),
+		Handler:           web.New(hub, connections, hostname, voice).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Fatal(srv.Serve(ln))

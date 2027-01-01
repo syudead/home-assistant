@@ -1,8 +1,6 @@
 #!/bin/sh
 # QNAP で home-assistant を入れるか、新しい版に更新する。deploy-qnap.ps1 が NAS に送り、管理者権限で実行する。
-# 使い方: sh deploy-qnap.sh <compose.yaml> <update-qnap.sh> <トークンのファイル> [<identity.json> <pairing.json> <sdk_token> [<アドレス>]]
-# 後ろの3つは、iPad の声の中継を Muse に登録したもの。1度渡せば NAS に残るので、次からは要らない。
-# アドレスは、リバースプロキシ越しに開くときのもの。これも NAS に残る。
+# 使い方: sh deploy-qnap.sh <compose.yaml> <update-qnap.sh> <トークンのファイル>
 set -eu
 PATH=$PATH:/sbin:/usr/sbin
 compose=$1
@@ -24,39 +22,8 @@ echo "CPU: $(uname -m)"
 dir=/share/Container/home-assistant
 mkdir -p "$dir"
 cp "$compose" "$dir/compose.yaml"
-
-# Muse への登録。トークンは使うたびに新しくなるので、同じものを2度は入れない。
-voice=$dir/voice-state
-if [ -n "${5:-}" ] && [ -s "$5" ]; then
-    this=$(cksum < "$5")
-    if [ "$(cat "$voice/.imported" 2>/dev/null || true)" != "$this" ]; then
-        (cd "$dir" && "$docker" compose stop voice >/dev/null 2>&1) || true
-        # 登録した声は残す
-        rm -f "$voice/identity.json" "$voice/pairing.json" "$voice/sdk_token" "$voice/rejected.json" "$voice"/.rotation.json "$voice"/.pairing.*
-        (umask 077 && mkdir -p "$voice" && cp "$4" "$voice/identity.json" && cp "$5" "$voice/pairing.json" &&
-            cp "$6" "$voice/sdk_token" && echo "$this" > "$voice/.imported")
-        chown -R 65532:65532 "$voice"
-        chmod 700 "$voice"
-    fi
-fi
-[ -s "$voice/pairing.json" ] && with_voice=1 || with_voice=
-if [ -n "$with_voice" ]; then
-    case $(uname -m) in
-    x86_64 | aarch64) ;;
-    *) echo "VOICE_ERROR: この NAS の CPU では、声の中継は動きません"; with_voice= ;;
-    esac
-fi
-
-site=${7:-}
-[ -n "$site" ] || site=$(sed -n 's/^SITE=//p' "$dir/.env" 2>/dev/null || true)
-(
-    umask 077
-    printf 'NATURE_REMO_TOKEN=%s\n' "$(cat "$token")"
-    [ -z "$with_voice" ] || printf 'COMPOSE_PROFILES=voice\nVOICE_RELAY=http://voice:8765\n'
-    [ -z "$site" ] || printf 'SITE=%s\n' "$site"
-) > "$dir/.env.new"
-chmod 600 "$dir/.env.new"
-mv "$dir/.env.new" "$dir/.env"
+(umask 077 && printf 'NATURE_REMO_TOKEN=%s\n' "$(cat "$token")" > "$dir/.env")
+chmod 600 "$dir/.env"
 # cron が管理者権限で実行するので、ほかの利用者が書き換えられないようにする
 cp "$update" "$dir/update.sh"
 chown 0:0 "$dir" "$dir/compose.yaml" "$dir/update.sh"
@@ -111,14 +78,4 @@ while :; do
     fi
     sleep 2
 done
-
-if [ -n "$with_voice" ]; then
-    i=0
-    while [ $i -lt 30 ] && [ -z "$("$docker" compose exec -T voice sh -c 'cat /proc/net/tcp | grep -i ":223D .* 0A "' 2>/dev/null)" ]; do
-        i=$((i + 1))
-        sleep 1
-    done
-    [ $i -lt 30 ] && echo "VOICE_OK" || echo "VOICE_ERROR: 声の中継が起動しません。docker compose logs voice を確かめてください"
-fi
-[ -z "$site" ] || echo "SITE_OK: $site"
 echo "DEPLOY_OK"

@@ -73,17 +73,26 @@ Windows からは、上の手順の代わりに次のスクリプトでも入れ
 
 「Hey Muse」と呼んで、[Muse と声で話す](voice/relay/README.md)こともできます。登録した人の声にだけ反応させられます。声が使えないときも、家電の操作はそのまま使えます。
 
-声を使うには、Bluetooth のある Windows の PC で次の準備をします。
+声を使うには、次の準備をします。NAS へのログインは要りません。
 
-1. PC のユーザー環境変数 `MUSE_SDK_TOKEN` に [SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を保存し、Muse アプリの設定 > デバイス > 開発者モードで「Allow community devices」をオンにする
-2. `.\scripts\deploy-qnap.ps1 -Nas <NASのIPアドレス> -Voice` を実行し、案内が出たら Muse アプリの「+」から `MuseGadget-…` を追加する
-3. ブラウザは HTTPS の画面でしかマイクを使えないので、LAN の HTTPS のリバースプロキシから、NAS の 8123 番ポートに WebSocket も含めて中継する。そのアドレスを、2 のコマンドに `-Site https://<名前>` で渡す
-4. iPad の Safari で `https://<名前>/panel/` を開き、共有ボタンから「ホーム画面に追加」を選ぶ
+1. ブラウザは HTTPS の画面でしかマイクを使えないので、LAN の HTTPS のリバースプロキシから、NAS の 8123 番ポートに中継する。Caddy なら次のとおり。`Host` を書き換えないと、知らない名前として断る
+
+   ```
+   assistant.example.com {
+       reverse_proxy <NASのIPアドレス>:8123 {
+           header_up Host {upstream_hostport}
+       }
+   }
+   ```
+
+2. Windows の PC のユーザー環境変数 `MUSE_SDK_TOKEN` に [SDK トークン](https://gadgets.muse.ai/settings/sdk-tokens)を保存し、Muse アプリの設定 > デバイス > 開発者モードで「Allow community devices」をオンにする
+3. Bluetooth のあるその PC で `.\voice\relay\register.ps1 -Site https://assistant.example.com` を実行し、案内が出たら Muse アプリの「+」から `MuseGadget-…` を追加する
+4. iPad の Safari で `https://assistant.example.com/panel/` を開き、共有ボタンから「ホーム画面に追加」を選ぶ
 5. 追加したアイコンから開き、右上のマイクを押して許可する。設定の「登録を始める」で声を登録する
 
 - 声を使えるのは、画面を開いている間だけです。画面は自動では消えません。
-- 登録は PC から NAS に移すので、2回目からは PC も `-Voice` も要りません。Muse アプリで端末を消したときは、`-Voice -Pair` を付けてやり直します。
-- 声の中継は、x86-64 と ARM64 の NAS で動きます。
+- 登録は PC から `/data` に移し、PC には残しません。受け取るのは、まだ登録がないときだけです。やり直すときは、先に Muse アプリで端末を消します。
+- 声は、x86-64 と ARM64 の NAS で使えます。
 
 ## Muse から操作する
 

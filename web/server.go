@@ -33,15 +33,13 @@ type Server struct {
 	hub         *device.Hub
 	connections *integrations.Connections
 	hostname    string
-	voice       *url.URL
-	site        *url.URL
+	voice       func(context.Context) (net.Conn, error)
 }
 
 // New の hostname には、このPCに名前でアクセスするときのホスト名を渡します。
-// voice は、声を Muse につなぐ中継(voice/relay.py)のアドレスです。なければ nil にします。
-// site は、LAN のリバースプロキシ越しに開くときのアドレス(例: https://home.example.com)です。なければ nil にします。
-func New(hub *device.Hub, connections *integrations.Connections, hostname string, voice, site *url.URL) *Server {
-	return &Server{hub: hub, connections: connections, hostname: strings.ToLower(hostname), voice: voice, site: site}
+// voice は、声を Muse につなぐ中継(voice/relay/relay.py)へのつなぎ方です。なければ nil にします。
+func New(hub *device.Hub, connections *integrations.Connections, hostname string, voice func(context.Context) (net.Conn, error)) *Server {
+	return &Server{hub: hub, connections: connections, hostname: strings.ToLower(hostname), voice: voice}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -104,9 +102,6 @@ func (s *Server) allowedHost(hostport string) bool {
 	if host == "localhost" || net.ParseIP(host) != nil {
 		return true
 	}
-	if s.site != nil && strings.EqualFold(host, s.site.Hostname()) {
-		return true
-	}
 	if s.hostname == "" {
 		return false
 	}
@@ -162,7 +157,9 @@ func (s *Server) voiceProxy() http.Handler {
 		})
 	}
 	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(s.voice) },
+		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(&url.URL{Scheme: "http", Host: "voice"}) },
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return s.voice(ctx) },
+			DisableKeepAlives: true},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			log.Println("声の中継につながりません:", err)
 			writeError(w, http.StatusBadGateway, errors.New("声の中継につながりません"))
@@ -170,10 +167,10 @@ func (s *Server) voiceProxy() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// WebSocket は、ほかのサイトからもプリフライトなしでつなげる。マイクの音や返事を取られないように断る。
-		// リバースプロキシは Host を書き換えることがあるので、site から来たものは Host によらず通す。
+		// LAN のリバースプロキシは Host を書き換え、元の名前を X-Forwarded-Host に入れる。このヘッダーは、ページからは付けられない。
 		origin, err := url.Parse(r.Header.Get("Origin"))
-		fromSite := err == nil && s.site != nil && origin.Scheme == s.site.Scheme && strings.EqualFold(origin.Host, s.site.Host)
-		if err != nil || !fromSite && !strings.EqualFold(origin.Host, r.Host) {
+		if err != nil || origin.Host == "" ||
+			!strings.EqualFold(origin.Host, r.Host) && !strings.EqualFold(origin.Host, r.Header.Get("X-Forwarded-Host")) {
 			writeError(w, http.StatusForbidden, errors.New("このサイトからはつなげません"))
 			return
 		}
