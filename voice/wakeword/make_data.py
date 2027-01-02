@@ -1,6 +1,6 @@
 """「Hey Muse」に、テレビの声、音楽、雑音、部屋の響きを重ね、端末の検出器と同じ特徴(40本、10ミリ秒ごと)にする。
 
-  python make_data.py 声のフォルダ 出力のフォルダ --speech フォルダ ... --music フォルダ ... --noise フォルダ ... --wake 300000 --other 600000
+  python make_data.py 声のフォルダ 出力のフォルダ --speech フォルダ ... --music フォルダ ... --noise フォルダ ... [--rooms フォルダ ...] --wake 300000 --other 600000
 
 1つ4秒。特徴は 0〜26 を 0〜255 にした uint8。wake-*.npz の end は、言い終わった時刻(10ミリ秒単位)。
 --hard model.pt を付けると、その検出器がまちがえかけた「関係ない音」だけを残す(hard-*.npz、hardnear-*.npz)。学習し直すときに使う。
@@ -43,6 +43,15 @@ def room(x):
     """部屋の響き。直接の音に、だんだん小さくなる雑音状の響きを足す"""
     if random.random() < .15:
         return x
+    if SETS.get("rooms") and random.random() < .7:      # 本物の部屋で測った響き
+        tail = load(random.choice(SETS["rooms"]), RATE)
+        first = int(np.abs(tail).argmax())
+        tail = tail[first:] / np.abs(tail).max()
+        if random.random() < .4:                        # もっと離れた所: 直接の音だけを小さくする
+            tail = tail.copy()
+            tail[:80] *= random.uniform(.2, 1)
+        size = 1 << int(np.ceil(np.log2(len(x) + len(tail))))
+        return np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(tail, size), size)[:len(x) + 1600].astype(np.float32)
     rt, n = random.uniform(.12, .7), int(RATE * .5)
     tail = np.random.randn(n) * 10 ** (-3 * np.arange(n) / RATE / rt)
     gap = random.randrange(16, 160)
@@ -180,6 +189,7 @@ def main():
     p.add_argument("out", type=Path)
     for k in ("speech", "music", "noise"):
         p.add_argument(f"--{k}", type=Path, nargs="+", required=True)
+    p.add_argument("--rooms", type=Path, nargs="*", default=[], help="部屋の響きの wav(OpenSLR 28 の real_rirs と simulated_rirs)")
     p.add_argument("--wake", type=int, default=300000)
     p.add_argument("--near", type=int, default=150000)
     p.add_argument("--other", type=int, default=600000)
@@ -194,6 +204,7 @@ def main():
         found = [str(f) for d in getattr(a, k) for e in ("wav", "flac") for f in sorted(d.rglob(f"*.{e}"))]
         keep = [f for f in found if int(hashlib.md5(Path(f).name.encode()).hexdigest(), 16) % 1000 < a.hold * 1000]
         held[k], sets[k] = keep, sorted(set(found) - set(keep))
+    sets["rooms"] = [str(f) for d in a.rooms for f in sorted(d.rglob("*.wav")) if "noise" not in f.name]
     (a.out / "held.json").write_text(json.dumps(held))
     print({k: len(v) for k, v in sets.items()}, "確認用", {k: len(v) for k, v in held.items()}, flush=True)
     jobs = [(k, a.out, i, 2000, sets, int(hashlib.md5(f"{a.seed}{k}{i}".encode()).hexdigest()[:8], 16), a.hard) for k in ("wake", "near", "other") for i in range(-(-getattr(a, k) // 2000))]
