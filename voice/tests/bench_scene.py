@@ -93,9 +93,9 @@ def run(a):
         watcher = Watcher(a.watcher)
         print("Watcher", watcher.ask("version", r"@version (\S+)")[1])
     try:
-        for plan in sorted(a.scenes.glob("*.json")):
-            if a.only and plan.stem not in a.only:
-                continue
+        plans = [p for p in sorted(a.scenes.glob("*.json")) if not a.only or p.stem in a.only]
+        for turn, plan in ((t, p) for t in range(a.times) for p in plans):
+            name = f"{plan.stem}{f'-{turn + 1}' if a.times > 1 else ''}"
             if not a.harmless:
                 pause(a.relay, 10)
             g = 10 ** (min(a.db, 0) / 20)
@@ -125,12 +125,12 @@ def run(a):
             if mic:
                 mic.stop()
                 mic.close()
-                write(a.out / f"{plan.stem}.respeaker.wav", heard, 2)
+                write(a.out / f"{name}.respeaker.wav", heard, 2)
             if watcher:
-                fetch(watcher, a.out, f"{plan.stem}.watcher")
+                fetch(watcher, a.out, f"{name}.watcher")
                 watcher.ask("bench.end", r"@bench end")
-            (a.out / f"{plan.stem}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db, "played_at": clock}))
-            print(plan.stem, "済み", flush=True)
+            (a.out / f"{name}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db, "played_at": clock}))
+            print(name, "済み", flush=True)
         if not a.harmless:
             (a.out / "ipad.log").write_text(json.dumps(ask(a.relay, {"t": "recent"}, "recent")["recent"]), encoding="utf-8")
     finally:
@@ -159,6 +159,7 @@ def main():
     r.add_argument("--watcher")
     r.add_argument("--respeaker", action="store_true")
     r.add_argument("--only", nargs="*")
+    r.add_argument("--times", type=int, default=1, help="同じ場面を繰り返す回数")
     a = p.parse_args()
     make(a.scenes, a.tv, a.voices) if a.do == "make" else run(a)
 
