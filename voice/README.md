@@ -33,6 +33,8 @@ USB でつなぐのは最初だけです。その後は、端末が Wi-Fi で自
 
 呼んだ声より 10dB 以上小さい音は、話し声と数えません。テレビが同じくらい大きいと聞き分けられないので、マイクは話し始めから最長10秒で閉じます。時間と大きさは [one_turn.h](watcher/one_turn.h) で変えられます。
 
+Watcher のマイクは1つで、テレビの声を消す処理は入れていません。英語の合成音声4種類と、その高さを変えた声の「Hey Muse」に朗読を混ぜて比べると、雑音抑制(RNNoise、WebRTC)を足しても、気づく割合はほとんど変わりませんでした(声がテレビより 6 dB 大きいとき、なし 65%、RNNoise 56%、WebRTC 68%)。扇風機のような一定の雑音には効きます。
+
 通話ごとの長さ、音が途切れた回数、ルーターとインターネットまでの ping は、直近の8回分を端末に残します。Muse に「Watcher の device.health の voice_calls を見せて」と頼むと読めます。話した内容は残しません。
 
 新しい版を出すには、[voice-watcher.yml](../.github/workflows/voice-watcher.yml) の番号を上げて Release を作り、`release.txt` を新しい番号と `watcher.zip` のハッシュに書き換えて main に入れます。
