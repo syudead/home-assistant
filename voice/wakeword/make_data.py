@@ -44,9 +44,9 @@ def room(x):
     if random.random() < .15:
         return x
     if SETS.get("rooms") and random.random() < .7:      # 本物の部屋で測った響き
-        tail = load(random.choice(SETS["rooms"]), RATE)
+        tail = load(random.choice(random.choice(SETS["rooms"])))      # 途中から読むと、直接の音が抜ける
         first = int(np.abs(tail).argmax())
-        tail = tail[first:] / np.abs(tail).max()
+        tail = tail[first:first + RATE] / np.abs(tail).max()
         if random.random() < .4:                        # もっと離れた所: 直接の音だけを小さくする
             tail = tail.copy()
             tail[:80] *= random.uniform(.2, 1)
@@ -204,7 +204,8 @@ def main():
         found = [str(f) for d in getattr(a, k) for e in ("wav", "flac") for f in sorted(d.rglob(f"*.{e}"))]
         keep = [f for f in found if int(hashlib.md5(Path(f).name.encode()).hexdigest(), 16) % 1000 < a.hold * 1000]
         held[k], sets[k] = keep, sorted(set(found) - set(keep))
-    sets["rooms"] = [str(f) for d in a.rooms for f in sorted(d.rglob("*.wav")) if "noise" not in f.name]
+    # フォルダごとに同じ割合で選ぶ。本物の響きは、計算で作ったものよりずっと少ない
+    sets["rooms"] = [r for d in a.rooms if (r := [str(f) for f in sorted(d.rglob("*.wav")) if "noise" not in f.name])]
     (a.out / "held.json").write_text(json.dumps(held))
     print({k: len(v) for k, v in sets.items()}, "確認用", {k: len(v) for k, v in held.items()}, flush=True)
     jobs = [(k, a.out, i, 2000, sets, int(hashlib.md5(f"{a.seed}{k}{i}".encode()).hexdigest()[:8], 16), a.hard) for k in ("wake", "near", "other") for i in range(-(-getattr(a, k) // 2000))]
