@@ -2,7 +2,7 @@
 
   python make_data.py 声のフォルダ 出力のフォルダ --speech フォルダ ... --music フォルダ ... --noise フォルダ ... [--rooms フォルダ ...] --wake 300000 --other 600000
 
-声のフォルダに wake-ja と near-ja(日本語の合成音声)があれば、半分はそこから選ぶ。
+声のフォルダに wake-ja と near-ja(日本語の合成音声)があれば、1割はそこから選ぶ。
 1つ4秒。特徴は 0〜26 を 0〜255 にした uint8。wake-*.npz の end は、言い終わった時刻(10ミリ秒単位)。
 --hard model.pt を付けると、その検出器がまちがえかけた「関係ない音」だけを残す(hard-*.npz、hardnear-*.npz)。学習し直すときに使う。
 名前に「確認」用の印(--hold で指定した割合)がついた背景は、学習に使わず held.json に残す。
@@ -143,7 +143,7 @@ def clip(kind):
     x *= floor / loudest(x)
     level = 10 ** (random.uniform(-58, -14) / 20)
     if kind != "other":
-        v = load(random.choice(SETS[kind + "-ja"] if SETS.get(kind + "-ja") and random.random() < .5 else SETS[kind]))
+        v = load(random.choice(SETS[kind + "-ja"] if SETS.get(kind + "-ja") and random.random() < .1 else SETS[kind]))
         v = squeeze(v, 2 ** random.uniform(-.35, .5))       # 大人の低い声から、子どもに近い高い声まで
         tail = len(v)
         v = room(v)

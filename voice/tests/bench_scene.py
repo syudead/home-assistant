@@ -36,6 +36,29 @@ def tenths(x):
     return [math.sqrt(sum(v * v for v in x[i:i + 1600]) / 1600) for i in range(0, len(x) - 1599, 1600)]
 
 
+# PC の画面のスピーカー(EV3237)の音を人の声の形に寄せる補正。(Hz, dB)。
+# 400 Hz より下はほとんど出ないスピーカーなので、合わせきれない
+EQ = (200, 12), (320, 12), (500, 6), (800, 3), (3200, -4), (5100, -4)
+
+
+def shaped(x):
+    """EQ をかけ、いちばん大きい 0.1 秒の大きさと波の高さが、かける前や割れる所を超えないように下げる"""
+    y = [float(v) for v in x]
+    for hz, db in EQ:
+        a, w = 10 ** (db / 40), 2 * math.pi * hz / RATE
+        al, c = math.sin(w) / 2.8, -2 * math.cos(w)
+        d = 1 + al / a
+        b0, b1, b2, a2 = (1 + al * a) / d, c / d, (1 - al * a) / d, (1 - al / a) / d
+        x1 = x2 = y1 = y2 = 0.0
+        for i, v in enumerate(y):
+            o = b0 * v + b1 * x1 + b2 * x2 - b1 * y1 - a2 * y2
+            x1, x2, y1, y2 = v, x1, o, y1
+            y[i] = o
+    cut = min(1.0, max(tenths(x)) / max(max(tenths(y)), 1e-9), 32000 / max(max(map(abs, y)), 1e-9))
+    print("補正をかけた。音量を上げないために下げた", round(20 * math.log10(cut), 1), "dB")
+    return [v * cut for v in y]
+
+
 def make(out, tv, voices):
     """声は、いちばん大きい 0.1 秒を -12 dBFS にそろえる。テレビ代わりの声は、大きいほうから1割の所を基準にする"""
     out.mkdir(parents=True, exist_ok=True)
@@ -96,7 +119,7 @@ def run(a):
             if not a.harmless:
                 pause(a.relay, 10)
             g = 10 ** (min(a.db, 0) / 20)
-            x = array.array("h", (int(v * g) for v in read(plan.with_suffix(".wav"))))
+            x = array.array("h", (int(v * g) for v in (shaped if a.eq else list)(read(plan.with_suffix(".wav")))))
             heard, lock = array.array("h"), threading.Lock()
 
             def take(data, frames, when, status):
@@ -104,7 +127,8 @@ def run(a):
                     heard.frombytes(bytes(data))
 
             mic = a.respeaker and sd.RawInputStream(samplerate=RATE, device=wasapi("respeaker", "max_input_channels"), channels=2,
-                                                    dtype="int16", callback=take, extra_settings=auto)
+                                                    dtype="int16", callback=take,
+                                                    extra_settings=sd.WasapiSettings(exclusive=True))   # 共有だと、Windows の声の加工(雑音消し)が入る
             if watcher:
                 watcher.ask("bench.rec.now", r"@bench rec on")
             started, offset = time.monotonic(), {}
@@ -126,7 +150,7 @@ def run(a):
             if watcher:
                 fetch(watcher, a.out, f"{name}.watcher")
                 watcher.ask("bench.end", r"@bench end")
-            (a.out / f"{name}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db, "played_at": clock}))
+            (a.out / f"{name}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db, "eq": a.eq, "played_at": clock}))
             print(name, "済み", flush=True)
         if not a.harmless:
             (a.out / "ipad.log").write_text(json.dumps(ask(a.relay, {"t": "recent"}, "recent")["recent"]), encoding="utf-8")
@@ -153,6 +177,7 @@ def main():
     how.add_argument("--relay")
     how.add_argument("--harmless", action="store_true", help="iPad が Muse へ送っても困らない(頼みごとの言葉がない)と確かめた場面だけ")
     r.add_argument("--db", type=float, default=-30)
+    r.add_argument("--eq", action="store_true", help="鳴らす前に、人の声の形に寄せる補正をかける")
     r.add_argument("--watcher")
     r.add_argument("--respeaker", action="store_true")
     r.add_argument("--only", nargs="*")
