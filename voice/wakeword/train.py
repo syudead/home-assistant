@@ -82,6 +82,7 @@ def main():
     p.add_argument("--batch", type=int, default=2048)
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--wrong", type=float, default=2.0, help="反応してはいけない所の重み")
+    p.add_argument("--small", action="store_true", help="データを GPU に置かない。ほかのことに GPU を使っているとき")
     p.add_argument("--wake-from", type=Path, nargs="*", help="「Hey Muse」は、このフォルダのものだけを使う")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -93,7 +94,7 @@ def main():
             continue
         got = [np.load(f) for f in files]
         sets[kind] = (torch.from_numpy(np.concatenate([g["x"] for g in got])), torch.from_numpy(np.concatenate([g["end"] for g in got]).astype(np.int64)))
-        if dev == "cuda" and sets[kind][0].numel() < 11e9:
+        if dev == "cuda" and not a.small and sets[kind][0].numel() < 11e9:
             sets[kind] = tuple(t.to(dev) for t in sets[kind])
         print(kind, tuple(sets[kind][0].shape), sets[kind][0].device, flush=True)
     share = {"wake": a.batch * 3 // 8, "near": a.batch // 8, "other": a.batch // 2}
