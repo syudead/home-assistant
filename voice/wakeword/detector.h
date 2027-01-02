@@ -34,7 +34,7 @@ static inline bool detector_init(detector_t *d, const void *weights, size_t byte
     for (int i = 0; i < DETECTOR_LAYERS; i++) need += width * (4 + 8 + width) + ((width * detector_kernels[i] + 3) & ~3u);
     if (bytes != need) return false;
     memset(d, 0, sizeof *d);
-    d->weights = weights;
+    d->weights = (const uint8_t *)weights;
     d->width = (int)width;
     memset(d->input, -128, sizeof d->input);
     return true;

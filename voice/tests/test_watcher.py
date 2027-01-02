@@ -228,6 +228,10 @@ int main(int argc, char **argv) {
     subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-fsanitize=address,undefined", "-I", here, "-I", here.parent / "wakeword",
                     tmp_path / "t.c", "-o", program, "-lm"], check=True)
     subprocess.run([program, here.parent / "wakeword/models/own_wake.bin"], check=True)
+    # 端末では C++ から使う
+    (tmp_path / "t.cpp").write_text('#include "own_wake.h"\nbool step(own_wake_t *o, const int8_t x[3][40], float *s) { return own_wake_step(o, x, 0.1f, s); }\n')
+    subprocess.run(["g++", "-std=gnu++17", "-Wall", "-Wextra", "-Werror", "-I", here, "-I", here.parent / "wakeword", "-c", tmp_path / "t.cpp",
+                    "-o", tmp_path / "t.o"], check=True)
 
 
 def test_one_turn(tmp_path):
