@@ -15,7 +15,6 @@ import sys
 import threading
 import time
 import wave
-from datetime import datetime
 from pathlib import Path
 
 RATE, LONG, FIRST, GAP = 16000, 46, 5.0, 4.0
@@ -81,8 +80,6 @@ def run(a):
             raise SystemExit(f"{name} が見つかりません")
         return found[0]
 
-    if not 8 <= datetime.now().hour < 22:
-        raise SystemExit("夜10時から朝8時までは鳴らしません")
     a.out.mkdir(parents=True, exist_ok=True)
     speaker, auto = wasapi(a.speaker, "max_output_channels"), sd.WasapiSettings(auto_convert=True)
     watcher = None
