@@ -55,27 +55,40 @@ export const decibels = (x) => 10 * Math.log10(x.reduce((s, v) => s + v * v, 0) 
 
 // マイクの音を、静かなときの大きさを目安に大きくする。
 // iPad のブラウザから届く音はとても小さく、そのまま 16 ビットにすると、離れた声は粗くなって検出器に届かない。
-// 声の大きさでは変えないので、近い声と遠いテレビの差はそのまま残る。
+// ゆっくりしか変えないので、近い声と遠いテレビの差はそのまま残る。
 export class Gain {
   static ROOM = -58;        // 静かなときを、この大きさにする
-  static MOST = 45;
+  static LOUD = -14;        // 大きい声でも、これを超えないようにする
   static STEP_DB = 4;       // これより小さい違いでは変えない
-  db = 20;
   #sum = []; #rooms = [];
 
-  // 20 ミリ秒ほどの音から、静かなときの大きさを覚える。大きさを変えたら、その差(dB)を返す
+  // voice は、いちばん大きい声の見込み(dBFS)。まだ声を聞いていなくても、次の声がつぶれないようにする
+  constructor(voice) {
+    this.voice = this.loudest = voice;
+    this.db = Math.min(20, Gain.LOUD - voice);
+  }
+
+  // 20 ミリ秒ほどの音から、静かなときと、大きい声の大きさを覚える。大きさを変えたら、その差(dB)を返す
   learn(x) {
-    this.#sum.push(decibels(x));
+    const now = decibels(x);
+    this.loudest = Math.max(now, this.voice, this.loudest - 0.0002);     // 1分で 0.6 dB ずつ忘れる
+    this.#sum.push(now);
+    const over = Gain.LOUD - this.loudest - this.db;
+    if (over < -1 && this.db > 0) return this.#change(this.db + over);      // 大きい声は、つぶれる前にすぐ下げる
     if (this.#sum.length < 25) return 0;
     this.#rooms.push(this.#sum.reduce((a, b) => a + b) / this.#sum.length);
     this.#sum = [];
     if (this.#rooms.length > 60) this.#rooms.shift();
     if (this.#rooms.length < 3) return 0;
     this.room = [...this.#rooms].sort((a, b) => a - b)[Math.floor(this.#rooms.length / 5)];
-    const db = Math.min(Gain.MOST, Math.max(0, Gain.ROOM - this.room)), by = db - this.db;
-    if (Math.abs(by) < Gain.STEP_DB) return 0;
-    this.db = db;
-    return by;
+    const db = Math.min(Gain.ROOM - this.room, Gain.LOUD - this.loudest);
+    return Math.abs(Math.max(0, db) - this.db) < Gain.STEP_DB ? 0 : this.#change(db);
+  }
+
+  #change(db) {
+    const before = this.db;
+    this.db = Math.max(0, db);
+    return this.db - before;
   }
 
   // 大きすぎるところは、つぶさずに丸める
@@ -85,19 +98,24 @@ export class Gain {
   }
 }
 
+// マイクの音の受け取り方。clean は、通話アプリと同じ iPad の処理(雑音とエコーを消し、声を大きくする)を通す。raw は何もしない。
+// どちらがよく聞こえるかは、部屋と iPad で変わり、ここでは決められない。画面の「聞こえ方を調べる」で比べて選ぶ。
+// voice は、それぞれで届く大きい声の見込み(dBFS)。
+export const MODES = {
+  clean: { voice: -30, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  raw: { voice: -50, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+};
+
 export class Audio {
   // onBlock(音, 標本化周波数) は約 20 ミリ秒ごと、onStop(理由) は続けられなくなったときに呼ぶ
   constructor(onBlock, onStop) { Object.assign(this, { onBlock, onStop }); }
 
-  async start() {
+  async start(mode) {
     if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("https:// のアドレスで開くと声を使えます");
     if (!self.AudioWorkletNode) throw new Error("この iPadOS では声を使えません");
     try {
-      // 音量の自動調整が入ると、静かになったときにテレビの音が持ち上がり、呼んだ人の声と区別できなくなる。
-      // 返事を鳴らしている間はマイクを閉じるので、エコーを消す処理も要らない。
-      this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-      });
+      const { voice, ...processing } = MODES[mode];
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { ...processing, channelCount: 1 } });
     } catch (err) {
       throw new Error(err.name === "NotAllowedError" ? "マイクの使用が許可されていません" : "マイクを使えません");
     }

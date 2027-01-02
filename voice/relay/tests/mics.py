@@ -48,8 +48,11 @@ request = voice(ME, 2)
 over = tv.copy()
 over[:len(request)] += request
 save("call", quiet(5), over, tv, quiet(20))
+save("clean", quiet(8), over, tv, quiet(20))
 save("tv", quiet(5), *[without_wake(s, 7, 0.2) for s in (21, 28, 35, 42, 49, 56, 63)], quiet(5))
 save("lost", quiet(60))
 save("broken", quiet(20))
 phrases = [part for k in (0, 3, 4, 5, 6, 7) for part in (voice(ME, k), quiet(1.9))]
 save("match", quiet(6.5), *phrases, quiet(5), voice(OTHER, 2), quiet(5), voice(ME, 2), quiet(25))
+hey = voice(ME, 0)
+save("compare", *[part for _ in range(25) for part in (hey, quiet(3 - len(hey) / RATE))])

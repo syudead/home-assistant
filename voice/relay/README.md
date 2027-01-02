@@ -32,7 +32,9 @@ WebSocket 1本で、文字のメッセージは JSON、バイナリは 16ビッ�
 |---|---|---|
 | `call` | `wake` `before` `latency` `score` `rise` `room` | 通話を始める。`score` `rise` `room` は、検出器が気づいたときの数字(`missed` と同じ)。このあとに音を送る。`before` は、そのうち検出より前の音のバイト数。`wake` が偽なら、ボタンで始めたので声を判定しない |
 | `missed` | `score` `rise` `room` | 「Hey Muse」に近い声があったが、反応しなかった。`score` は「Hey Muse」らしさ、`rise` は部屋の音より何 dB 大きかったか、`room` は部屋の音(dBFS) |
-| `mic` | `room` `loudest` `gain` `echo` `noise` `auto` `rate` | 1分ごとの、マイクの音の大きさ(dBFS)と、ブラウザの音の設定。音そのものは送らない |
+| `mic` | `mode` `room` `loudest` `gain` `echo` `noise` `auto` `rate` | 1分ごとの、マイクの音の大きさ(dBFS)と、ブラウザの音の設定。音そのものは送らない |
+| `test` `tested` | `mode`、`heard` `scores` など | 「聞こえ方を調べる」の始めと終わり。間に届いた音を `/data/voice/test-<mode>.pcm` に残し、3日で消す |
+| `test-sound` | `mode` | その音を求める。`test-sound`(`bytes`)のあとに音が届く |
 | `recent` | | 最近の呼びかけ、`missed`、最後の `mic` の数字を求める。`recent` で返る。声が届かない理由を調べるときに使う |
 | `hangup` | | 通話を切る |
 | `enroll` | `index` | `index` 番目(0〜5)の声の登録を始める。このあとに音を送る |

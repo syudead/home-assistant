@@ -74,11 +74,35 @@ export async function startVoice({ store, standby }) {
 
   let step = null;       // 登録の途中なら { index, problem, recording }
   let done = false;
+  let comparing = null;  // 聞こえ方を調べている間は { say, n, of }
+  let compared = null;   // その結果
+
+  async function compare() {
+    stopStep();
+    compared = null;
+    comparing = { n: 0, of: 10 };
+    renderPage();
+    try {
+      compared = await voice.compare((now, n, of) => { if (comparing) { comparing = { say: now, n, of }; renderPage(); } });
+    } catch (err) { toast(err.message); }
+    comparing = null;
+    renderPage();
+  }
 
   function renderPage() {
     const s = voice.server ?? { voices: [], only: false, level: 3, match: false };
     const say = [];
-    if (step?.naming) {
+    if (comparing) {
+      const { say: now, n, of } = comparing;
+      say.push(el("div", { class: "sub" }, n ? `${Math.max(1, n)} / ${of}` : "離れた、いつもの場所で"),
+        el("div", { class: "phrase" }, now ? "「Hey Muse」と\n言ってください" : "少し待ってください"),
+        button("やめる", () => { voice.stopCompare(); comparing = null; renderPage(); }));
+    } else if (compared) {
+      const line = (name, { heard, scores }) => `${name}: ${scores.length}回のうち${heard}回`;
+      say.push(el("div", { class: "phrase" }, voice.mode === "clean" ? "雑音を消すほうが\nよく聞こえました" : "雑音を消さないほうが\nよく聞こえました"),
+        el("div", { class: "sub" }, `${line("消す", compared.clean)}、${line("消さない", compared.raw)}。よいほうにしました`),
+        button("閉じる", () => { compared = null; renderPage(); }, { class: "main" }));
+    } else if (step?.naming) {
       say.push(el("div", { class: "phrase" }, "だれの声ですか?"), el("div", { class: "stack" },
         ["自分", "家族1", "家族2", "家族3"].filter((n) => !s.voices.some((v) => v.name === n)).map((n) => button(n, () => { voice.save(n); step = null; done = true; renderPage(); }))));
     } else if (step) {
@@ -102,6 +126,9 @@ export async function startVoice({ store, standby }) {
       })),
       s.only ? el("div", { class: "field" }, el("div", {}, "判定の厳しさ"), level) : null,
       ...s.voices.map((v) => row(v.name, button("削除", () => confirm(`「${v.name}」の声を削除しますか?`) && voice.remove(v.id), { class: "danger", "data-key": `remove-${v.id}` }))),
+      row("雑音を消す", toggle("雑音を消す", voice.mode === "clean", (on) => voice.use(on ? "clean" : "raw"))),
+      row("聞こえ方を調べる", button("始める", compare, { "data-key": "compare", disabled: !voice.on || !voice.wake || !!muse() || !!comparing })),
+      el("div", { class: "sub note" }, "テレビをつけたまま、「Hey Muse」を10回言って比べます。その間の音は NAS に残り、3日で消えます"),
       row("Muse", el("span", { class: "sub" }, muse() || "つながっています")),
     ];
     replace($("voices"), el("header", {}, iconButton("back", "戻る", close, { class: "icon" }), el("h1", {}, "声")),
@@ -136,7 +163,7 @@ export async function startVoice({ store, standby }) {
   });
 
   function open() { done = false; $("voices").hidden = false; renderPage(); }
-  function close() { stopStep(); $("voices").hidden = true; }
+  function close() { stopStep(); voice.stopCompare(); comparing = compared = null; $("voices").hidden = true; }
   settings.onclick = open;
 
   voice.addEventListener("change", show);

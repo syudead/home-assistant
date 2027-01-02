@@ -5,6 +5,7 @@ watcher/one_turn.h と同じ決まりを、iPad の中継で使う。考え方�
 """
 
 BELOW_DB = 10.0          # 呼んだ人の声より、これだけ小さい音は聞かない
+BELOW_CLEAN_DB = 22.0    # ブラウザが雑音を消して音量をそろえる(audio.js の clean)と、同じ人の声でも大きさがこれだけ変わる
 FLOOR_DB = -55.0         # これより小さい音は、誰の声でもない
 ROOM_DB = 5.0            # 部屋の音より、これだけ大きくなければ声とみなさない
 TAIL_OF_WAKE = 0.35      # 気づいたあとも「Hey Muse」の終わりが残っている
@@ -53,13 +54,14 @@ def nothing(text):
 
 
 class OneTurn:
-    def __init__(self, now, caller_db=None, room_db=-100.0):
+    def __init__(self, now, caller_db=None, room_db=-100.0, below=BELOW_DB):
         """caller_db は「Hey Muse」の声、room_db はその前の部屋の音の大きさ。ボタンで始めたときは、どちらも渡さない。"""
         self.start = self.since = now
+        self.below = below
         self.known = caller_db is not None and caller_db > FLOOR_DB
-        self.caller_db = caller_db if self.known else FLOOR_DB + BELOW_DB
-        # 呼んだ人の声より 10 dB 小さいところ。離れた声ではそこが部屋の音に埋もれるので、部屋の音より大きくする
-        self.voice_db = max(self.caller_db - BELOW_DB, min(room_db + ROOM_DB, self.caller_db - 4))
+        self.caller_db = caller_db if self.known else FLOOR_DB + below
+        # 呼んだ人の声より below だけ小さいところ。離れた声ではそこが部屋の音に埋もれるので、部屋の音より大きくする
+        self.voice_db = max(self.caller_db - below, min(room_db + ROOM_DB, self.caller_db - 4))
         self.past_wake = caller_db is None     # 「Hey Muse」を言い終えた
         self.gap_at = None     # そのあとの切れ目。続けて話したときは、切れ目がない
         self._still = 0
@@ -105,7 +107,7 @@ class OneTurn:
                 self.gap_at = at
         if self.level > self.caller_db and not self.known:
             self.caller_db = self.level
-            self.voice_db = self.level - BELOW_DB
+            self.voice_db = self.level - self.below
         if self.level < self.voice_db:
             return
         if not self.spoke and at - self.loud_at > BREAK:

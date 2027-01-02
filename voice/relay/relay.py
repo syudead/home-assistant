@@ -27,7 +27,7 @@ from websockets.exceptions import ConnectionClosed
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 from terminal import Link, NoCommands, read_sdk_token  # noqa: E402
 
-from one_turn import OneTurn, asks  # noqa: E402
+from one_turn import BELOW_CLEAN_DB, BELOW_DB, OneTurn, asks  # noqa: E402
 from voices import RATE, Voices, levels_db  # noqa: E402
 
 log = logging.getLogger("relay")
@@ -42,6 +42,8 @@ MATCH_SURE = 0.05                   # 「Hey Muse」だけで通すときは、�
 HELD = SECOND * 5 // 2             # 何か言われるまでは送らず、これだけためておく
 LONGEST_WAITING = SECOND * 60       # つながるまでためておく音の上限
 CALLER_DB, MOST_GAIN = -24.0, 30.0  # 呼んだ人の声がこの大きさになるように、音を大きくする。通話の間は変えない
+MODES = ("raw", "clean")             # 画面のマイクの受け取り方(audio.js の MODES)
+KEEP_SOUND = 3 * 24 * 3600          # 「聞こえ方を調べる」の音を残す長さ(秒)
 AUDIBLE = 300                       # SDK と同じ、音があるとみなす大きさ
 TAIL, TAIL_ASKED, STALL, UNFINISHED = 1.5, 0.3, 6.0, 15.0   # 返事の音の終わりの決め方。watcher/one_turn.h を参照
 
@@ -57,6 +59,12 @@ def louder(pcm, db):
 def detected(m):
     """画面の検出器の数字。score は「Hey Muse」らしさ、rise は部屋の音より何 dB 大きかったか。"""
     return {k: round(float(m[k]), 2) for k in ("score", "rise", "room") if m.get(k) is not None}
+
+
+def microphone(m):
+    """画面のマイクの音の大きさ(dBFS)と、ブラウザの音の設定。"""
+    mode = {"mode": m["mode"]} if m.get("mode") in MODES else {}
+    return mode | {k: round(m[k], 1) for k in ("room", "loudest", "gain", "echo", "noise", "auto", "rate") if isinstance(m.get(k), (int, float))}
 
 
 class Microphone:
@@ -131,9 +139,10 @@ class Speaker:
 class Call:
     """1回の呼びかけ。"""
 
-    def __init__(self, relay, send, *, wake, before, latency, room=None):
+    def __init__(self, relay, send, *, wake, before, latency, room=None, clean=False):
         self.relay, self.send, self.wake = relay, send, wake
         self._latency = latency
+        self._below = BELOW_CLEAN_DB if clean else BELOW_DB
         self._room = room           # 呼ばれる前の部屋の音(dBFS)。画面が長く聞いて測ったもの
         self.gain = 0.0 if wake else relay.gain
         self.levels = None          # 呼んだ人の声と部屋の音(dBFS)
@@ -144,7 +153,7 @@ class Call:
         self._got = asyncio.Event()
         self.mic = Microphone()
         self.speaker = Speaker(send, latency)
-        self.turn = OneTurn(time.monotonic()) if before <= 0 else None
+        self.turn = OneTurn(time.monotonic(), below=self._below) if before <= 0 else None
         self.voice = None
         self._shown = None
         self._working = self._responding = self._replying = False
@@ -193,7 +202,7 @@ class Call:
             self.levels = caller, room
             self.gain = self.relay.gain = min(MOST_GAIN, max(0.0, CALLER_DB - caller))
         self._early = louder(self._early, self.gain)
-        self.turn = OneTurn(now, caller + self.gain, room + self.gain)
+        self.turn = OneTurn(now, caller + self.gain, room + self.gain, self._below)
         seed = self._early[-SEED:]
         for i, value in enumerate(tail := levels_db(seed)):
             self.turn.sound(now - (len(tail) - i) * 0.02, float(value))
@@ -330,9 +339,28 @@ class Relay:
         self.calling = None
         self.mic = None         # 画面のマイクの音の大きさ(mic)
         self.gain = 0.0         # 直前の呼びかけに合わせた大きさ。ボタンで始めたときに使う
-        self.recent = collections.deque(maxlen=50)     # 声が届かない理由を調べるための数字。話した内容は残さない
+        self.folder = Path(os.environ.get("VOICE_DATA") or config.state_dir())
+        # 声が届かない理由を調べるための数字。話した内容は残さない。中継が動き直しても残す
+        self.recent = collections.deque(maxlen=100)
+        with contextlib.suppress(OSError, ValueError):
+            self.recent.extend(json.loads((self.folder / "recent.json").read_text(encoding="utf-8")))
         self.stop = lambda: None
         self.screens = set()
+
+    def note(self, **numbers):
+        self.recent.append({"at": int(time.time()), **numbers})
+        with contextlib.suppress(OSError):
+            (self.folder / "recent.json").write_text(json.dumps(list(self.recent)), encoding="utf-8")
+
+    def sound(self, mode):
+        """「聞こえ方を調べる」の間の音の置き場所。"""
+        return self.folder / f"test-{mode}.pcm"
+
+    def forget_sounds(self):
+        for mode in MODES:
+            with contextlib.suppress(FileNotFoundError):
+                if time.time() - self.sound(mode).stat().st_mtime > KEEP_SOUND:
+                    self.sound(mode).unlink()
 
     def muse(self):
         state, _ = config.pairing_state()
@@ -370,6 +398,7 @@ class Relay:
         while True:
             if told != (told := self.muse()):
                 self.tell()
+            self.forget_sounds()
             await asyncio.sleep(1)
 
     @contextlib.asynccontextmanager
@@ -425,7 +454,7 @@ class Relay:
         delivering = asyncio.create_task(deliver())
         self.screens.add(send)
         send(self.state())
-        call = task = enrolling = None
+        call = task = enrolling = testing = None
 
         async def talk(call):
             began, error, why = time.monotonic(), None, "error"
@@ -442,9 +471,9 @@ class Relay:
                 self.calling = None
                 score = "" if call.score is None else f"、声の判定 {call.score:+.2f}"
                 log.info("通話 %.1f 秒、%s%s", time.monotonic() - began, why, score)
-                self.recent.append({"at": int(time.time()), "why": why, "seconds": round(time.monotonic() - began, 1),
-                                    "gain": round(call.gain, 1), "levels": call.levels and [round(v, 1) for v in call.levels],
-                                    "match": call.score and round(call.score, 2), "heard": bool(call.turn and call.turn.spoke), **call.detected})
+                self.note(why=why, seconds=round(time.monotonic() - began, 1),
+                          gain=round(call.gain, 1), levels=call.levels and [round(v, 1) for v in call.levels],
+                          match=call.score and round(call.score, 2), spoke=bool(call.turn and call.turn.spoke), **call.detected)
                 send({"t": "end", "why": why, **({"error": error} if error else {})})
 
         try:
@@ -452,7 +481,10 @@ class Relay:
                 if isinstance(message, bytes):
                     if len(message) % 2:
                         continue
-                    if enrolling is not None:
+                    if testing is not None:
+                        if len(testing[1]) < SECOND * 40:
+                            testing[1].extend(message)
+                    elif enrolling is not None:
                         if len(enrolling[1]) < SECOND * 15:
                             enrolling[1].extend(message)
                     elif task and not task.done():
@@ -466,16 +498,32 @@ class Relay:
                               "Muse に登録していません" if self.muse() == "unpaired" else "Muse につながっていません"})
                         continue
                     room = m.get("room")
-                    call = Call(self, send, room=None if room is None else min(0.0, max(-100.0, float(room))), wake=bool(m.get("wake")), before=int(m.get("before", 0)),
+                    call = Call(self, send, clean=m.get("mode") == "clean", room=None if room is None else min(0.0, max(-100.0, float(room))), wake=bool(m.get("wake")), before=int(m.get("before", 0)),
                                 latency=min(1.0, max(0.05, float(m.get("latency", 0.2)))))
                     call.detected = detected(m)
                     self.calling = call
                     task = asyncio.create_task(talk(call))
                 elif kind == "missed":
-                    self.recent.append({"at": int(time.time()), "why": "missed", **detected(m)})
+                    self.note(why="missed", **detected(m))
                 elif kind == "mic":
-                    self.mic = {"at": int(time.time()), **{k: round(v, 1) if isinstance(v, float) else v for k, v in m.items()
-                                if k in ("room", "loudest", "gain", "echo", "noise", "auto", "rate") and isinstance(v, (int, float))}}
+                    self.mic = {"at": int(time.time()), **microphone(m)}
+                elif kind == "test" and m.get("mode") in MODES:
+                    testing = (m["mode"], bytearray())
+                elif kind == "tested":
+                    if testing is not None and m.get("mode") == testing[0]:
+                        (mode, pcm), testing = testing, None
+                        with open(os.open(self.sound(mode), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+                            f.write(pcm)
+                        self.note(why="test", heard=int(m["heard"]), scores=[round(float(v), 2) for v in m["scores"]][:20],
+                                  **microphone(m))
+                    else:           # 途中でやめた
+                        testing = None
+                elif kind == "test-sound" and m.get("mode") in MODES:
+                    path = self.sound(m["mode"])
+                    data = path.read_bytes() if path.exists() else b""
+                    send({"t": "test-sound", "mode": m["mode"], "bytes": len(data)})
+                    for i in range(0, len(data), SECOND):
+                        send(data[i:i + SECOND])
                 elif kind == "recent":
                     send({"t": "recent", "mic": self.mic, "recent": list(self.recent)})
                 elif kind == "hangup":

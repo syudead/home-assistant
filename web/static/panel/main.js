@@ -16,3 +16,18 @@ import("./voice-ui.js")
     console.error(err);
     $("settings").onclick = () => toast("声の機能を読み込めません");
   });
+
+// 開いたままの画面は、NAS が新しくなっても古いまま動き続ける。読み直すとマイクの許可を聞かれることがあるので、押してもらう
+let version;
+async function check() {
+  try {
+    const res = await fetch("/api/version");
+    if (!res.ok) return;
+    const now = await res.text();
+    version ??= now;
+    $("update").hidden = now === version;
+  } catch { /* つながったときに、また確かめる */ }
+}
+$("update").onclick = () => location.reload();
+check();
+setInterval(check, 5 * 60_000);

@@ -3,10 +3,13 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -51,6 +54,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/state", s.getState)
+	version := contentHash(files)
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, version) })
 	mux.HandleFunc("POST /api/send", s.postSend)
 	mux.HandleFunc("GET /api/connections", s.getConnections)
 	mux.HandleFunc("POST /api/connections", s.postConnection)
@@ -64,6 +69,24 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(method+" /mcp", agent)
 	}
 	return s.guard(mux)
+}
+
+// contentHash は、画面のファイルが変わると変わる値を返します。開いたままの画面が、古くなったことに気づくために使います。
+func contentHash(files fs.FS) string {
+	sum := sha256.New()
+	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := fs.ReadFile(files, name)
+		fmt.Fprintf(sum, "%s %d\n", name, len(content))
+		sum.Write(content)
+		return err
+	})
+	if err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:8])
 }
 
 // guard は、同じブラウザで開いた無関係なサイトから家電を操作されるのを防ぎます。

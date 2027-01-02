@@ -326,6 +326,15 @@ def test_a_faint_voice_is_made_louder(state):
         await screen.send(t="recent")
         m = await screen.until("recent")
         assert [r["why"] for r in m["recent"]] == ["answered", "missed"]
+        await screen.send(t="test", mode="raw")
+        await screen.ws.send(b"\1\2" * 100)
+        await screen.send(t="tested", mode="raw", heard=3, scores=[0.1, 0.5], room=-70, loudest=-40, gain=12)
+        await screen.send(t="test-sound", mode="raw")
+        assert (await screen.until("test-sound"))["bytes"] == 200
+        assert relay_module.Relay(relay.link, relay.voices).recent[-1]["heard"] == 3       # 動き直しても残る
+        os.utime(relay.sound("raw"), (0, 0))
+        relay.forget_sounds()
+        assert not relay.sound("raw").exists()
         assert m["recent"][0]["gain"] > 20 and "text" not in m["mic"] and m["mic"]["room"] == -80.0
     scenario(state, muse, body)
 

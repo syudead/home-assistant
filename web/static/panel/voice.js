@@ -1,7 +1,7 @@
 // 声のやり取り。画面には触れない。ネイティブの殻に移すときは、audio.js と wake-word.js の代わりを渡せばよい。
 // 中継との取り決めは voice/relay/README.md にある。
 
-import { Audio, Gain, Resampler, decibels, toInt16 } from "./audio.js";
+import { Audio, Gain, MODES, Resampler, decibels, toInt16 } from "./audio.js";
 import { WakeWord, WAKE_RATE } from "./wake-word.js";
 
 const MUSE_RATE = 24000;
@@ -17,7 +17,8 @@ export class Voice extends EventTarget {
   #enrolling = false;
   #recent = [];
   #retry = 1000;
-  gain = new Gain();
+  #test = null;      // 聞こえ方を調べている間だけ
+  mode = MODES[localStorage.getItem("mic-mode")] ? localStorage.getItem("mic-mode") : "raw";
 
   constructor({ audio = Audio, wakeWord = WakeWord } = {}) {
     super();
@@ -50,7 +51,7 @@ export class Voice extends EventTarget {
     this.problem = "";
     this.#emit("change");
     try {
-      await this.audio.start();
+      await this.#open(this.mode);
       this.on = true;
       this.wake = null;
       try {
@@ -64,6 +65,65 @@ export class Voice extends EventTarget {
     this.#emit("change");
   }
 
+  async #open(mode) {
+    this.gain = new Gain(MODES[mode].voice);
+    this.rate = undefined;
+    await this.audio.start(mode);
+  }
+
+  // マイクの受け取り方を変える
+  async use(mode) {
+    this.mode = mode;
+    localStorage.setItem("mic-mode", mode);
+    this.#emit("change");
+    if (!this.on) return;
+    this.hangup();
+    this.audio.stop();
+    this.on = false;
+    await this.start();
+  }
+
+  // 「Hey Muse」を何度か言ってもらい、どの受け取り方がよく聞こえるかを比べる。tell(言ってもらう番か, 何回目, 全部で何回)。
+  // 途中でやめたら null。その間の音は、あとで調べるために中継に残す(3日で消える)
+  async compare(tell, { times = 5, quiet = 4000, each = 3000 } = {}) {
+    if (!this.on || !this.wake || this.#calling) return null;
+    const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    const test = this.#test = { results: {} }, modes = ["raw", "clean"];
+    try {
+      for (const [m, mode] of modes.entries()) {
+        this.audio.stop();
+        await this.#open(mode);
+        this.wake.reset();
+        this.#send({ t: "test", mode });
+        tell(false, m * times, modes.length * times);
+        await sleep(quiet);
+        const result = test.results[mode] = { heard: 0, scores: [] };
+        for (let i = 0; i < times && this.#test === test; i++) {
+          test.best = 0; test.hit = false;
+          tell(true, m * times + i + 1, modes.length * times);
+          await sleep(each);
+          result.heard += test.hit;
+          result.scores.push(Math.round(test.best * 100) / 100);
+        }
+        this.#send({ t: "tested", mode, ...result, room: this.gain.room, loudest: this.gain.loudest, gain: this.gain.db, ...this.audio.settings });
+        if (this.#test !== test) return null;
+      }
+    } finally {
+      if (this.#test === test) this.#test = null;
+      this.#send({ t: "tested" });
+      this.audio.stop();
+      this.on = false;
+      const sum = ({ heard, scores } = { heard: 0, scores: [] }) => heard + scores.reduce((a, b) => a + b, 0) / (scores.length || 1);
+      if (Object.keys(test.results).length === modes.length && !test.stopped) {
+        this.mode = sum(test.results.raw) > sum(test.results.clean) ? "raw" : "clean";
+        localStorage.setItem("mic-mode", this.mode);
+      }
+      await this.start();
+    }
+    return test.stopped ? null : test.results;
+  }
+  stopCompare() { if (this.#test) { this.#test.stopped = true; this.#test = null; } }
+
   stop() {
     this.hangup();
     this.audio.stop();
@@ -75,11 +135,11 @@ export class Voice extends EventTarget {
 
   // 押して話し始める。このときは、登録した声かどうかを確かめない
   call(wake = null) {
-    if (this.#calling || !this.on) return;
+    if (this.#calling || this.#test || !this.on) return;
     if (!this.server) return this.#ended({ why: "lost", error: "NAS につながっていません" });
     this.#calling = true;
     const before = wake ? this.#recent : [];
-    this.#send({ t: "call", wake: !!wake, ...wake, before: before.reduce((n, b) => n + b.byteLength, 0), latency: this.audio.latency });
+    this.#send({ t: "call", wake: !!wake, ...wake, mode: this.mode, before: before.reduce((n, b) => n + b.byteLength, 0), latency: this.audio.latency });
     before.forEach((b) => this.ws.send(b));
     this.#recent = [];
   }
@@ -130,14 +190,18 @@ export class Voice extends EventTarget {
     const now = performance.now();
     if (now - (this.reported ?? 0) < REPORT_MS) return;
     this.reported = now;
-    this.#send({ t: "mic", room: this.gain.room, loudest: this.loudest, gain: this.gain.db, ...this.audio.settings });
+    this.#send({ t: "mic", mode: this.mode, room: this.gain.room, loudest: this.loudest, gain: this.gain.db, ...this.audio.settings });
     this.loudest = undefined;
   }
 
   #hear(raw, rate) {
     if (!this.#calling && !this.#enrolling) {     // 話している間は変えない
       const by = this.gain.learn(raw);
-      if (by) this.wake?.shift(by);
+      if (by) {
+        this.wake?.shift(by);
+        // さかのぼって送る音も、これからの音と同じ大きさにそろえる
+        this.#recent = this.#recent.map((b) => b.map((v) => Math.max(-32768, Math.min(32767, v * 10 ** (by / 20)))));
+      }
     }
     this.#report(raw);
     const x = this.gain.run(raw);
@@ -151,6 +215,11 @@ export class Voice extends EventTarget {
     if (this.#enrolling) {
       this.#emit("level", Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length));
       if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(pcm);
+      return;
+    }
+    if (this.#test) {
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(pcm);
+      if (this.wake.feed(forWake, (score) => { this.#test.best = Math.max(this.#test.best ?? 0, score); })) this.#test.hit = true;
       return;
     }
     if (this.#calling) {

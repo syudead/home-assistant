@@ -4,12 +4,12 @@
 const RATE = 16000;
 const STEP = 480;
 
-// 離れた「Hey Muse」は、スコアが急に下がる。静かな部屋では低いスコアでも反応し、テレビなどが鳴っている部屋では高いスコアを求める。
+// 離れた「Hey Muse」は、スコアが急に下がる。低いスコアでも、直前の3秒より大きい声なら反応する。
 // 考え方と数字は voice/watcher/quiet_wake.h と同じ。時間は、検出器が1回に見る 30 ミリ秒を単位にする。
-const LOW = 0.08, SURE = 0.30;
+const LOW = 0.08, SURE = 0.22;
 const RISE_DB = 6;
 const CALL = 33, TENTH = 3;           // 呼びかけの1秒と、大きさをならす0.1秒
-const ROOM = 210, ROOM_LEAST = 33;    // その前の19秒。聞き始めは3秒分あれば比べる
+const ROOM = 100;                     // その前の3秒
 const PAUSE = 67;                     // 一度気づいたら2秒は待つ
 const NEARLY = 0.04;                  // 反応しなかったが、惜しかった
 
@@ -34,7 +34,6 @@ export class WakeWord {
     self.runner = self.wasm._wake_new(1);
     if (!self.runner) throw new Error("検出器を始められません");
     self.memory = self.wasm._malloc(STEP * 2);
-    self.room = [];
     self.reset();
     await self.check();
     return self;
@@ -47,7 +46,6 @@ export class WakeWord {
     let best = 0;
     this.feed(sound, (score) => { best = Math.max(best, score); });
     if (best < SURE) throw new Error("「Hey Muse」の検出が動きません");
-    this.room = [];
     this.reset();
   }
 
@@ -77,23 +75,19 @@ export class WakeWord {
 
   // 渡す音の大きさを変えた。覚えている大きさも合わせる
   shift(db) {
-    for (const list of [this.levels, this.leaving, this.room]) list.forEach((v, i) => { list[i] = v + db; });
+    for (const list of [this.levels, this.room]) list.forEach((v, i) => { list[i] = v + db; });
   }
 
   #level(db) {
     this.levels.push(db);
-    if (this.levels.length <= CALL) return;
-    this.leaving.push(this.levels.shift());
-    if (this.leaving.length < TENTH) return;
-    this.room.push(mean(this.leaving));
-    this.leaving = [];
+    if (this.levels.length > CALL) this.room.push(this.levels.shift());
     if (this.room.length > ROOM) this.room.shift();
   }
 
-  // この1秒でいちばん大きい0.1秒が、その前の部屋の音(小さいほうから95%のところ)より何 dB 大きいか
+  // この1秒でいちばん大きい0.1秒が、その前の3秒(小さいほうから8割のところ)より何 dB 大きいか
   #compare(score) {
-    if (this.room.length < ROOM_LEAST || this.levels.length < CALL) return { score, rise: 0, room: null };
-    const room = [...this.room].sort((a, b) => a - b)[Math.floor(this.room.length * 0.95)];
+    if (this.room.length < ROOM || this.levels.length < CALL) return { score, rise: 0, room: null };
+    const room = [...this.room].sort((a, b) => a - b)[ROOM * 0.8];
     let loud = -200;
     for (let i = 0; i + TENTH <= CALL; i++) loud = Math.max(loud, mean(this.levels.slice(i, i + TENTH)));
     return { score, rise: loud - room, room };
@@ -119,11 +113,11 @@ export class WakeWord {
     return null;
   }
 
-  // 通話などで聞いていなかった。部屋の音は覚えておく
+  // 通話などで聞いていなかった
   reset() {
     this.wasm._wake_reset(this.runner);
     this.rest = new Float32Array(0);
-    this.scores = []; this.levels = []; this.leaving = [];
+    this.scores = []; this.levels = []; this.room = [];
     this.pause = 0; this.nearly = null;
   }
 }

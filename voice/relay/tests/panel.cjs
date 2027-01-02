@@ -15,23 +15,35 @@ async function until(what, f, seconds = 20) {
   throw new Error(`来ない: ${what}`);
 }
 
+async function talked(t) {
+  await until("聞いた文", () => t.page.locator("#heard", { hasText: "暖房を23度にして" }).isVisible());
+  assert.equal(await t.page.textContent("#said"), "暖房を23度にしました");
+  await t.shot("talk");
+  await until("帯が消える", () => t.page.locator("#talk").isHidden());
+  await sleep(500);
+  const calls = t.calls();
+  assert.equal(calls.length, 1, JSON.stringify(calls));
+  assert(calls[0].ended && calls[0].asked === 1);
+  const heard = fs.readFileSync(path.join(t.state, "heard.raw"));
+  const x = new Int16Array(heard.buffer, heard.byteOffset, heard.length >> 1);
+  let loud = 0;
+  for (const v of x) loud += Math.abs(v) > 800;
+  assert(loud > 24000 * 0.4, `届いた声が短い: ${loud}`);
+}
+
 const tests = {
   // 「Hey Muse」に続けた用件が、頭から届き、返事が出て、1回で終わる
   async call(t) {
     await t.enable();
-    await until("聞いた文", () => t.page.locator("#heard", { hasText: "暖房を23度にして" }).isVisible());
-    assert.equal(await t.page.textContent("#said"), "暖房を23度にしました");
-    await t.shot("talk");
-    await until("帯が消える", () => t.page.locator("#talk").isHidden());
-    await sleep(500);
-    const calls = t.calls();
-    assert.equal(calls.length, 1, JSON.stringify(calls));
-    assert(calls[0].ended && calls[0].asked === 1);
-    const heard = fs.readFileSync(path.join(t.state, "heard.raw"));
-    const x = new Int16Array(heard.buffer, heard.byteOffset, heard.length >> 1);
-    let loud = 0;
-    for (const v of x) loud += Math.abs(v) > 800;
-    assert(loud > 24000 * 0.4, `届いた声が短い: ${loud}`);
+    await t.talked();
+  },
+  // iPad の雑音を消す処理を通しても、同じようにやり取りできる
+  async clean(t) {
+    await t.page.evaluate(() => localStorage.setItem("mic-mode", "clean"));
+    await t.page.reload();
+    await sleep(2000);
+    await t.enable();
+    await t.talked();
   },
   // テレビの声だけでは、何も始まらない
   async tv(t) {
@@ -59,6 +71,22 @@ const tests = {
     await until("終わる", () => t.page.locator("#talk").isHidden(), 20);
     assert.equal(t.calls().length, 1);
     assert(t.log().includes("other voice"), "別の人の声を断った記録がない");
+  },
+  // マイクの受け取り方を比べて、よく聞こえたほうを選ぶ。数字と音は中継に残る
+  async compare(t) {
+    await t.page.click("#settings");
+    await t.page.getByLabel("「Hey Muse」を聞く").click();
+    await t.page.locator('[data-key="compare"]:not([disabled])').click();
+    await until("言ってもらう", () => t.page.getByText("言ってください").isVisible());
+    await t.shot("comparing");
+    await until("結果", () => t.page.getByText("よく聞こえました").isVisible(), 60);
+    await t.shot("compared");
+    const recent = JSON.parse(fs.readFileSync(path.join(t.state, "recent.json"))).filter((r) => r.why === "test");
+    assert.deepEqual(recent.map((r) => [r.mode, r.scores.length]), [["raw", 5], ["clean", 5]]);
+    assert(recent[0].heard >= 3, JSON.stringify(recent));
+    assert(fs.statSync(path.join(t.state, "test-raw.pcm")).size > 48000 * 15);
+    assert.equal(t.calls().length, 0);
+    await until("また待ち受ける", () => t.page.locator('#mic[aria-label="話す"]').isVisible());
   },
   // 中継が止まっても家電は動かせて、戻ればつながり直す。押して話せる
   async lost(t) {
@@ -101,6 +129,7 @@ async function run(name, n) {
     },
     stopRelay: () => relay.kill("SIGKILL"),
     shot: (s) => t.page.screenshot({ path: path.join(work, `${s}.png`) }),
+    talked: () => talked(t),
     enable: () => t.page.click("#mic"),
   };
   let browser;
