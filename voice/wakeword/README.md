@@ -12,4 +12,4 @@ SDK の検出器は英語の合成音声だけで学習されていて、テレ�
 
 家の人の録音は学習に使わない。Windows の声と FLEURS の test も、比べるときだけに使う。
 
-端末に入る重みは `models/own_wake.bin`(`pack.py` の出力)。端末では SDK の検出器と合わせて使う([own_wake.h](../watcher/own_wake.h))。
+端末に入る重みは `models/own_wake.bin`(`models/D` を `pack.py` に通したもの)。端末では SDK の検出器と合わせて使う([own_wake.h](../watcher/own_wake.h))。

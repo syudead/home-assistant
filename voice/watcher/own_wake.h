@@ -1,7 +1,9 @@
 // 自前で学習した「Hey Muse」の検出器(voice/wakeword)を、SDK の検出器と合わせて使う。
 // まちがえる音が互いに違うので、合わせると、誤反応の回数を変えずに気づく割合が上がる。
 //   own = 自前の値の直近3つの平均、sdk = SDK の値の直近5つの平均。それぞれ直近5つの中でいちばん大きいものを使い、
-//   ロジットの平均が OWN_WAKE_CUT を超えたら反応する。値は voice/wakeword/compare.py の音で決めた
+//   ロジットの平均が OWN_WAKE_CUT を超えたら反応する。
+// 値は、学習に使っていない話し声14時間での誤反応を、前の条件と同じ12回にそろえて決めた(models/D)。
+// 12 dB 小さくした本人の声に気づく割合: SDK だけ 48% → 92%
 #pragma once
 #include <math.h>
 #include <stdbool.h>
@@ -10,7 +12,7 @@
 #include "detector.h"
 
 #ifndef OWN_WAKE_CUT
-#define OWN_WAKE_CUT -1.085f
+#define OWN_WAKE_CUT -1.555f
 #endif
 #define OWN_WAKE_PAUSE 67       // 30ミリ秒ずつ。一度気づいたら2秒は待つ
 #define OWN_WAKE_WARMUP 20      // 聞き始めの0.6秒は、雑音の見積もりが落ち着かない
