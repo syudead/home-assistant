@@ -1,0 +1,150 @@
+"""声を出してもらわずに、呼びかけへの反応を測る。PC のスピーカーから場面を流し、Watcher と reSpeaker で同時に録る。
+
+  python bench_scene.py make 場面のフォルダ テレビ代わりの声.wav 声.wav ...
+  python bench_scene.py run  場面のフォルダ 結果のフォルダ スピーカーの名前の一部 --db -30 [--watcher COM3] [--respeaker] [--only 名前 ...]
+
+場面は46秒ずつ。calm: 呼びかけだけ / tv12 tv6 tv0: テレビ代わりの声より 12、6、0 dB 大きい呼びかけ / tvonly: テレビ代わりの声だけ。
+Watcher は録っている間と、取り出すまでの間は通話を始めない。採点は bench_score.js。音は PC の外へ出さない。
+"""
+import argparse
+import array
+import json
+import math
+import sys
+import threading
+import time
+import wave
+from datetime import datetime
+from pathlib import Path
+
+RATE, LONG, FIRST, GAP = 16000, 46, 5.0, 4.0
+
+
+def read(path):
+    with wave.open(str(path)) as w:
+        assert w.getparams()[:3] == (1, 2, RATE), path
+        return array.array("h", w.readframes(w.getnframes()))
+
+
+def write(path, samples, channels=1):
+    with wave.open(str(path), "wb") as w:
+        w.setparams((channels, 2, RATE, 0, "NONE", ""))
+        w.writeframes(samples.tobytes())
+
+
+def tenths(x):
+    return [math.sqrt(sum(v * v for v in x[i:i + 1600]) / 1600) for i in range(0, len(x) - 1599, 1600)]
+
+
+def make(out, tv, voices):
+    """声は、いちばん大きい 0.1 秒を -12 dBFS にそろえる。テレビ代わりの声は、大きいほうから1割の所を基準にする"""
+    out.mkdir(parents=True, exist_ok=True)
+    top = 32768 * 10 ** (-12 / 20)
+    tv_x, calls_per, n = read(tv), int((LONG - FIRST - 3) / GAP), LONG * RATE
+    level = sorted(tenths(tv_x))
+    tv_gain = top / level[len(level) * 9 // 10]
+    said = [(Path(f).stem, read(f)) for f in voices]
+    turn = at_tv = 0
+    for name, over in (("calm", None), ("tv12", 12), ("tv6", 6), ("tv0", 0), ("tvonly", None)):
+        x, calls = [0.0] * n, []
+        if name.startswith("tv"):
+            g = tv_gain * 10 ** (-(over or 0) / 20)
+            for i in range(n):
+                x[i] = tv_x[(at_tv + i) % len(tv_x)] * g
+            at_tv += n
+        if name != "tvonly":
+            for k in range(calls_per):
+                who, v = said[turn % len(said)]
+                turn += 1
+                g, start = top / max(tenths(v)), FIRST + k * GAP
+                for i, s in enumerate(v):
+                    x[int(start * RATE) + i] += s * g
+                calls.append({"at": start, "end": start + len(v) / RATE, "voice": who})
+        worst = max(map(abs, x))
+        cut = min(1.0, 32000 / worst)
+        write(out / f"{name}.wav", array.array("h", (int(v * cut) for v in x)))
+        (out / f"{name}.json").write_text(json.dumps({"over": over, "calls": calls, "cut_db": 20 * math.log10(cut)}))
+        print(name, "呼びかけ", len(calls), "割れないように下げた", round(20 * math.log10(cut), 1), "dB")
+
+
+def run(a):
+    import sounddevice as sd
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from respeaker_play import wasapi
+
+    if not 8 <= datetime.now().hour < 22:
+        raise SystemExit("夜10時から朝8時までは鳴らしません")
+    a.out.mkdir(parents=True, exist_ok=True)
+    speaker, auto = wasapi(a.speaker, "max_output_channels"), sd.WasapiSettings(auto_convert=True)
+    watcher = None
+    if a.watcher:
+        from watcher_call import Watcher, slow_down
+        from watcher_mic import fetch
+        slow_down()
+        watcher = Watcher(a.watcher)
+        print("Watcher", watcher.ask("version", r"@version (\S+)")[1])
+    try:
+        for plan in sorted(a.scenes.glob("*.json")):
+            if a.only and plan.stem not in a.only:
+                continue
+            g = 10 ** (min(a.db, 0) / 20)
+            x = array.array("h", (int(v * g) for v in read(plan.with_suffix(".wav"))))
+            heard, lock = array.array("h"), threading.Lock()
+
+            def take(data, frames, when, status):
+                with lock:
+                    heard.frombytes(bytes(data))
+
+            mic = a.respeaker and sd.RawInputStream(samplerate=RATE, device=wasapi("respeaker", "max_input_channels"), channels=2,
+                                                    dtype="int16", callback=take, extra_settings=auto)
+            if watcher:
+                watcher.ask("bench.rec.now", r"@bench rec on")
+            started, offset = time.monotonic(), {}
+            if mic:
+                mic.start()
+                while not heard:
+                    time.sleep(.01)
+                offset["respeaker"] = -(time.monotonic() - len(heard) / 2 / RATE)
+            sd.play(x, RATE, device=speaker, extra_settings=auto)
+            began = time.monotonic()
+            offset = {k: began + v for k, v in offset.items()}
+            offset["watcher"] = began - started
+            sd.wait()
+            time.sleep(.5)
+            if mic:
+                mic.stop()
+                mic.close()
+                write(a.out / f"{plan.stem}.respeaker.wav", heard, 2)
+            if watcher:
+                fetch(watcher, a.out, f"{plan.stem}.watcher")
+                watcher.ask("bench.end", r"@bench end")
+            (a.out / f"{plan.stem}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db}))
+            print(plan.stem, "済み", flush=True)
+    finally:
+        if watcher:
+            watcher.lines()
+            (a.out / "watcher.log").write_text("\n".join(l for l in watcher.log if "wake" in l or "version" in l), encoding="utf-8")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    s = p.add_subparsers(dest="do", required=True)
+    m = s.add_parser("make")
+    m.add_argument("scenes", type=Path)
+    m.add_argument("tv", type=Path)
+    m.add_argument("voices", nargs="+")
+    r = s.add_parser("run")
+    r.add_argument("scenes", type=Path)
+    r.add_argument("out", type=Path)
+    r.add_argument("speaker")
+    r.add_argument("--db", type=float, default=-30)
+    r.add_argument("--watcher")
+    r.add_argument("--respeaker", action="store_true")
+    r.add_argument("--only", nargs="*")
+    a = p.parse_args()
+    make(a.scenes, a.tv, a.voices) if a.do == "make" else run(a)
+
+
+if __name__ == "__main__":
+    main()
