@@ -12,8 +12,12 @@ cd "$sdk/esp32"
 mkdir -p components/muse/avatar
 cp "$here/face.c" components/muse/avatar/muse_pixel.c
 # one_turn.h: 1回呼んだら1つの用件で通話を終える。テレビの音が続いていても終わる
-# quiet_wake.h: 離れた所からの「Hey Muse」に気づく
+# quiet_wake.h: 「Hey Muse」が部屋の音よりどれだけ大きく届いたかを測る
 cp "$here/one_turn.h" "$here/quiet_wake.h" components/muse/
+# own-wake.patch: 自前で学習した検出器(voice/wakeword)を、SDK の検出器と合わせて使う
+ww=components/muse_wakeword
+cp "$here/own_wake.h" "$here/own_wake.S.in" "$here/../wakeword/detector.h" $ww/
+cp "$here/../wakeword/models/own_wake.bin" $ww/models/
 # call.patch: 呼んでから通話がつながるまでの約2秒の声をためて送る。返事の音は0.2秒ためてから鳴らす
 # board.patch: SDK は通信の窓を16KBに限っている。Watcher でも64KBを使えるようにする。登録済みなら BLE を動かさない(約40KBと電波を使う)。
 #   マイクが開いている印の輪は、エラーに見える赤から緑にする。
@@ -22,7 +26,7 @@ cp "$here/one_turn.h" "$here/quiet_wake.h" components/muse/
 # Wi-Fi での更新: SDK の仕組みを、端末が自分で始める
 # link_record.c: 通話ごとの途切れと電波の具合を端末に残し、Muse の device.health から読めるようにする
 cp "$here/self_update.c" "$here/update_plan.h" "$here/link_record.c" main/
-git -C "$sdk" apply "$here/call.patch" "$here/board.patch" "$here/bench.patch" "$here/self-update.patch"
+git -C "$sdk" apply "$here/call.patch" "$here/board.patch" "$here/bench.patch" "$here/self-update.patch" "$here/own-wake.patch"
 
 # ウェイクワード、声での返事、日本語の字幕(Noto は中国語用で、「気」「電」「動」など常用の漢字の多くが無い)
 defaults="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-sensecap-watcher"

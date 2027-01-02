@@ -1,0 +1,13 @@
+/* own_wake.bin を、そのまま flash に置く */
+    .section .rodata.embedded, "a"
+    .balign 16
+    .global own_wake_model
+own_wake_model:
+    .incbin "@CMAKE_CURRENT_SOURCE_DIR@/models/own_wake.bin"
+    .balign 4
+    .global own_wake_model_len
+own_wake_model_len:
+    .long @OWN_WAKE_LEN@
+#if defined(__linux__) && defined(__ELF__)
+    .section .note.GNU-stack, "", %progbits
+#endif

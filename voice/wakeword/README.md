@@ -11,3 +11,5 @@ SDK の検出器は英語の合成音声だけで学習されていて、テレ�
 使う音: [Piper の LibriTTS-R](https://huggingface.co/rhasspy/piper-voices)(CC BY 4.0)、[Kokoro](https://github.com/thewh1teagle/kokoro-onnx)(Apache-2.0)、[FLEURS](https://huggingface.co/datasets/google/fleurs)(CC BY 4.0)、[LibriSpeech](https://www.openslr.org/12)(CC BY 4.0)、[MUSAN](https://www.openslr.org/17)(CC BY 4.0)、[部屋の響き](https://www.openslr.org/28)(Apache-2.0)。
 
 家の人の録音は学習に使わない。Windows の声と FLEURS の test も、比べるときだけに使う。
+
+端末に入る重みは `models/own_wake.bin`(`pack.py` の出力)。端末では SDK の検出器と合わせて使う([own_wake.h](../watcher/own_wake.h))。

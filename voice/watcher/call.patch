@@ -487,7 +487,7 @@ index 6d1f35f..8681083 100644
  void muse_voice_call_set_page(size_t bytes);
  
 diff --git a/esp32/components/muse/muse_wakeword_glue.c b/esp32/components/muse/muse_wakeword_glue.c
-index f257c53..5bdb7dc 100644
+index f257c53..4f0345b 100644
 --- a/esp32/components/muse/muse_wakeword_glue.c
 +++ b/esp32/components/muse/muse_wakeword_glue.c
 @@ -42,6 +42,7 @@
@@ -562,7 +562,7 @@ index f257c53..5bdb7dc 100644
 +        }
 +        s_heard_db = loudest;
 +        s_room_db = s_quiet.room;
-+        s_wake_score = s_quiet.mean;
++        s_wake_score = s_quiet.top;
 +        /* The call's first words may be in the tap's copy already: run_call() takes them from there. */
 +        atomic_store(&s_seed_end, s_last_seq + 1 - CALL_SEED_CHUNKS);
 +        atomic_store(&s_backlog_owed, true);
@@ -580,7 +580,7 @@ index f257c53..5bdb7dc 100644
 +        bool heard = in.event == WW_EVENT_WAKE;
 +        bool wake = quiet_wake_step(&s_quiet, muse_audio_dbfs(pcm, MUSE_AUDIO_CHUNK), heard);
 +        if (wake) {
-+            ESP_LOGI(TAG, "wake: score %.2f, %.0f dB over the room at %.0f dB", s_quiet.mean, s_quiet.rise, s_quiet.room);
++            ESP_LOGI(TAG, "wake: score %.2f, %.0f dB over the room at %.0f dB", s_quiet.top, s_quiet.rise, s_quiet.room);
 +        }
 +        if (wake != heard) in.event = wake ? WW_EVENT_WAKE : WW_EVENT_NONE;
 +    }
@@ -609,10 +609,15 @@ index f257c53..5bdb7dc 100644
  esp_err_t muse_wakeword_init(QueueHandle_t queue)
  {
      if (s_started) {
-@@ -523,6 +582,7 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
+@@ -523,6 +582,12 @@ esp_err_t muse_wakeword_init(QueueHandle_t queue)
          ESP_LOGE(TAG, "no memory for wake word");
          return ESP_ERR_NO_MEM;
      }
++    extern const uint8_t own_wake_model[];
++    extern const uint32_t own_wake_model_len;
++    if (!ww_runner_add_own(s_runner, own_wake_model, own_wake_model_len)) {
++        ESP_LOGE(TAG, "listening with the SDK's detector alone");
++    }
 +    ww_runner_set_score_hook(s_runner, on_score, NULL);
      muse_ww_ring_init(&s_pre, pre_storage, PRE_FRAMES);
      muse_ww_history_init(&s_hist, s_hist_slots, MUSE_WAKEWORD_BACKLOG_CHUNKS);
@@ -765,7 +770,7 @@ index fb049b2..32d8fd1 100644
  #define MUSE_AUDIO_CHUNK 320
  #define MUSE_BIG_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 diff --git a/esp32/tests/muse_wakeword_glue_harness.c b/esp32/tests/muse_wakeword_glue_harness.c
-index a49ef86..351cc5c 100644
+index a49ef86..9ea953f 100644
 --- a/esp32/tests/muse_wakeword_glue_harness.c
 +++ b/esp32/tests/muse_wakeword_glue_harness.c
 @@ -24,6 +24,7 @@
@@ -776,17 +781,20 @@ index a49ef86..351cc5c 100644
  #include "muse_wakeword_glue.c"
  
  /* The input queue: what the glue posted (a hands-free note's synthetic edges). */
-@@ -104,6 +105,9 @@ static ww_event_t next_event;
+@@ -104,6 +105,12 @@ static ww_event_t next_event;
  ww_runner_t *ww_runner_create(const ww_config_t *cfg) { (void)cfg; return NULL; }
  void ww_runner_destroy(ww_runner_t *r) { (void)r; }
  void ww_runner_reset(ww_runner_t *r) { (void)r; }
 +static void (*score_hook)(void *, float);
 +static void *score_ctx;
++const uint8_t own_wake_model[1];
++const uint32_t own_wake_model_len = 1;
++bool ww_runner_add_own(ww_runner_t *r, const uint8_t *model, size_t len) { (void)r; (void)model; (void)len; return true; }
 +void ww_runner_set_score_hook(ww_runner_t *r, void (*fn)(void *, float), void *ctx) { (void)r; score_hook = fn; score_ctx = ctx; }
  ww_event_t ww_runner_feed(ww_runner_t *r, const int16_t *pcm, size_t frames)
  {
      (void)r;
-@@ -111,6 +115,7 @@ ww_event_t ww_runner_feed(ww_runner_t *r, const int16_t *pcm, size_t frames)
+@@ -111,6 +118,7 @@ ww_event_t ww_runner_feed(ww_runner_t *r, const int16_t *pcm, size_t frames)
      (void)frames;
      ww_event_t ev = next_event;
      next_event = WW_EVENT_NONE;
@@ -794,7 +802,7 @@ index a49ef86..351cc5c 100644
      return ev;
  }
  void ww_runner_set_listening(ww_runner_t *r, bool on) { (void)r; (void)on; }
-@@ -154,6 +159,7 @@ static void start(void)
+@@ -154,6 +162,7 @@ static void start(void)
      s_queue = (QueueHandle_t)&posted;
      s_tap = (StreamBufferHandle_t)&fake_tap;
      s_runner = (ww_runner_t *)&fake_runner;

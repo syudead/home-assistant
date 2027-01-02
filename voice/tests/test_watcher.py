@@ -175,35 +175,22 @@ int main(int argc, char **argv) {
 
 
 def test_quiet_wake(tmp_path):
-    """離れた「Hey Muse」に気づき、続いているテレビの声では、しきい値を下げたぶんの反応をしない"""
+    """検出器が反応したときに、部屋の音の大きさと、声がどれだけ大きいかを測る"""
     (tmp_path / "t.c").write_text(r"""
 #include <assert.h>
-#include <stdio.h>
 #include "quiet_wake.h"
-/* 部屋の音が room のところへ、5秒で voice の声が0.6秒入り、スコアが score になる。反応した時刻(ミリ秒)、しなければ -1 */
-static int play(float room, float voice, float score, int heard_at, int from) {
-    quiet_wake_t q = {0};
-    int fired = -1, times = 0;
-    for (int i = from; i < 450; i++) {
-        bool call = i >= 250 && i < 280;
-        if (i % 3 != 2) quiet_wake_score(&q, i >= 270 && i < 285 ? score : 0.005f);
-        if (quiet_wake_step(&q, call ? voice : room + i % 5, i == heard_at)) { fired = i * 20; times++; }
-    }
-    assert(times <= 1);
-    return fired;
-}
 int main(void) {
-    int at = play(-56, -42, .11f, -1, 0);
-    assert(at >= 5400 && at < 5700);
-    assert(play(-56, -42, .07f, -1, 0) == -1);          /* スコアが足りない */
-    assert(play(-46, -42, .20f, -1, 0) == -1);          /* 部屋の音と変わらない大きさ */
-    assert(play(-46, -42, .20f, 272, 0) == 272 * 20);   /* SDK の検出器が反応したら、大きさは問わない */
-    assert(play(-56, -42, .5f, 280, 0) < 5600);         /* どちらも反応するとき、二重に呼ばない */
-    assert(play(-56, -42, .11f, -1, 200) == -1);        /* 聞き始めて4秒たたないうちは、比べる相手がない */
     quiet_wake_t q = {0};
-    for (int i = 0; i < 5; i++) quiet_wake_score(&q, .9f);
-    quiet_wake_reset(&q);                               /* 通話の前のスコアを持ち越さない */
-    for (int i = 0; i < 300; i++) { if (i > 250 && i < 255) quiet_wake_score(&q, .01f); assert(!quiet_wake_step(&q, i > 240 ? -30 : -60, false)); }
+    int fired = 0;
+    for (int i = 0; i < 450; i++) {
+        quiet_wake_score(&q, i == 268 ? .6f : .01f);
+        bool heard = i == 272 || i == 280;              /* 2回目は2秒以内なので数えない */
+        if (quiet_wake_step(&q, i >= 250 && i < 272 ? -42 : -56 + i % 5, heard)) { fired++; assert(i == 272); }
+    }
+    assert(fired == 1);
+    assert(q.top > .59f && q.rise > 9 && q.rise < 14 && q.room > -57 && q.room < -51);
+    quiet_wake_reset(&q);
+    assert(quiet_wake_step(&q, -40, true) && q.rise == 0);      /* 聞き始めて4秒たたないうちは、比べる相手がない */
     return 0;
 }
 """)
@@ -211,6 +198,36 @@ int main(void) {
     subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-I", Path(flash.__file__).parent,
                     tmp_path / "t.c", "-o", program, "-lm"], check=True)
     subprocess.run([program], check=True)
+
+
+def test_own_wake(tmp_path):
+    """配る重みが検出器の形に合っていて、静かな音では反応しない。大きさの違う重みは断る"""
+    (tmp_path / "t.c").write_text(r"""
+#include <assert.h>
+#include <stdio.h>
+#include "own_wake.h"
+int main(int argc, char **argv) {
+    static _Alignas(16) uint8_t w[400000];
+    static own_wake_t o;
+    FILE *f = fopen(argv[argc - 1], "rb");
+    size_t n = fread(w, 1, sizeof w, f);
+    fclose(f);
+    assert(!detector_init(&o.detector, w, n - 1) && !detector_init(&o.detector, w + 1, n));
+    assert(detector_init(&o.detector, w, n));
+    own_wake_reset(&o);
+    int8_t x[3][40];
+    float score;
+    for (int i = 0; i < 2000; i++) {
+        for (int k = 0; k < 120; k++) ((int8_t *)x)[k] = (int8_t)(-128 + (i * 7 + k * 13) % 12);
+        assert(!own_wake_step(&o, (const int8_t (*)[40])x, .01f, &score) && score >= 0 && score < .2f);
+    }
+    return 0;
+}
+""")
+    program, here = tmp_path / "t", Path(flash.__file__).parent
+    subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-fsanitize=address,undefined", "-I", here, "-I", here.parent / "wakeword",
+                    tmp_path / "t.c", "-o", program, "-lm"], check=True)
+    subprocess.run([program, here.parent / "wakeword/models/own_wake.bin"], check=True)
 
 
 def test_one_turn(tmp_path):

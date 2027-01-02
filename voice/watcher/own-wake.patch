@@ -1,0 +1,134 @@
+diff --git a/esp32/components/muse_wakeword/CMakeLists.txt b/esp32/components/muse_wakeword/CMakeLists.txt
+index 2955c43..aa8ae9b 100644
+--- a/esp32/components/muse_wakeword/CMakeLists.txt
++++ b/esp32/components/muse_wakeword/CMakeLists.txt
+@@ -35,6 +35,12 @@ if(CONFIG_MUSE_WAKEWORD_ENABLE)
+     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/hey_muse_pte.S"
+                                 PROPERTIES OBJECT_DEPENDS "${HEY_MUSE_PTE_PATH}")
+     list(APPEND srcs "${CMAKE_CURRENT_BINARY_DIR}/hey_muse_pte.S")
++    # Our second detector's weights (own_wake.h), from voice/wakeword.
++    file(SIZE "${CMAKE_CURRENT_SOURCE_DIR}/models/own_wake.bin" OWN_WAKE_LEN)
++    configure_file(own_wake.S.in "${CMAKE_CURRENT_BINARY_DIR}/own_wake.S" @ONLY)
++    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/own_wake.S"
++                                PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/models/own_wake.bin")
++    list(APPEND srcs "${CMAKE_CURRENT_BINARY_DIR}/own_wake.S")
+     list(APPEND includes "include")
+ endif()
+ 
+diff --git a/esp32/components/muse_wakeword/include/ww_runner.h b/esp32/components/muse_wakeword/include/ww_runner.h
+index 055edb5..0aa5d50 100644
+--- a/esp32/components/muse_wakeword/include/ww_runner.h
++++ b/esp32/components/muse_wakeword/include/ww_runner.h
+@@ -79,6 +79,10 @@ typedef struct {
+ typedef struct ww_runner ww_runner_t;
+ 
+ ww_runner_t *ww_runner_create(const ww_config_t *cfg);   /* cfg may be NULL: defaults */
++/* A second detector of our own (own_wake.h) beside the SDK's model: they fire
++ * together, and the score hook then gets their joint score. Once, before the
++ * first feed; the caller keeps the weights. False leaves the SDK's alone. */
++bool ww_runner_add_own(ww_runner_t *r, const uint8_t *model, size_t len);
+ void ww_runner_destroy(ww_runner_t *r);
+ void ww_runner_reset(ww_runner_t *r);
+ ww_event_t ww_runner_feed(ww_runner_t *r, const int16_t *pcm, size_t frames);
+diff --git a/esp32/components/muse_wakeword/ww_runner_espnn.cpp b/esp32/components/muse_wakeword/ww_runner_espnn.cpp
+index a8faabc..332ab68 100644
+--- a/esp32/components/muse_wakeword/ww_runner_espnn.cpp
++++ b/esp32/components/muse_wakeword/ww_runner_espnn.cpp
+@@ -53,6 +53,7 @@
+ #include <executorch/runtime/executor/program.h>
+ #include <executorch/runtime/platform/runtime.h>
+ 
++#include "own_wake.h"
+ #include "ww_detector.h"
+ #include "ww_frontend.h"
+ #include "ww_model.h"
+@@ -162,6 +163,8 @@ struct ww_runner {
+     ww_config_t cfg = {};
+     ww_frontend_t *frontend = nullptr;
+     ww_detector_t detector = {};
++    own_wake_t *own = nullptr;   /* our second detector; without it, the SDK's alone */
++    int8_t frames[DETECTOR_STRIDE][DETECTOR_IN];
+ 
+     const uint8_t *pte = nullptr;
+     size_t pte_len = 0;
+@@ -347,6 +350,9 @@ void clear_stream(ww_runner_t *r)
+ {
+     ww_frontend_reset(r->frontend);
+     ww_detector_reset(&r->detector);
++    if (r->own != nullptr) {
++        own_wake_reset(r->own);
++    }
+     memset(r->state, WW_MODEL_STATE_ZERO_POINT, WW_MODEL_STATE_BYTES);
+     memset(r->x, WW_MODEL_INPUT_ZERO_POINT, WW_MODEL_INPUT_BYTES);
+     r->pending = 0;
+@@ -385,6 +391,7 @@ void on_features(void *ctx, const int8_t features[WW_MODEL_FEATURES])
+     for (int c = 0; c < WW_MODEL_FEATURES; c++) {
+         r->x[c * WW_MODEL_STRIDE + r->pending] = features[c];
+     }
++    memcpy(r->frames[r->pending], features, DETECTOR_IN);
+     if (++r->pending < WW_MODEL_STRIDE) {
+         return;
+     }
+@@ -397,6 +404,11 @@ void on_features(void *ctx, const int8_t features[WW_MODEL_FEATURES])
+         fail_once(r, "inference", (int)err);
+         return;
+     }
++    float probability = (float)(*r->p - WW_MODEL_OUTPUT_ZERO_POINT) / 256.0f;
++    bool heard = false;
++    if (r->own != nullptr) {
++        heard = own_wake_step(r->own, r->frames, probability, &probability);
++    }
+ #ifdef ESP_PLATFORM
+     const uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);
+     r->infer_us += dt;
+@@ -414,13 +426,11 @@ void on_features(void *ctx, const int8_t features[WW_MODEL_FEATURES])
+         r->infer_us_max = 0;
+     }
+ #endif
+-    const float probability = (float)(*r->p - WW_MODEL_OUTPUT_ZERO_POINT) / 256.0f;
+     if (r->score_hook != nullptr) {
+         r->score_hook(r->score_ctx, probability);
+     }
+-    if (ww_detector_push(&r->detector, probability)) {
++    if (r->own != nullptr ? heard : ww_detector_push(&r->detector, probability)) {
+         r->fired = true;
+-        WW_LOGI("wake (window mean over %.2f)", (double)r->detector.cutoff);
+     }
+ }
+ 
+@@ -433,6 +443,7 @@ void destroy(ww_runner_t *r)
+     ww_free(r->planned_mem);
+     ww_free(r->io);
+     ww_free(r->pte_copy);
++    std::free(r->own);
+     ww_frontend_destroy(r->frontend);
+     r->~ww_runner();
+     ww_free(r);
+@@ -578,6 +589,27 @@ ww_runner_t *ww_runner_create(const ww_config_t *cfg)
+     return r;
+ }
+ 
++bool ww_runner_add_own(ww_runner_t *r, const uint8_t *model, size_t len)
++{
++    if (r == nullptr || r->own != nullptr) {
++        return false;
++    }
++    /* 56 KB, mostly the last half second of each layer: PSRAM. */
++#ifdef ESP_PLATFORM
++    auto *own = static_cast<own_wake_t *>(heap_caps_calloc(1, sizeof(own_wake_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++#else
++    auto *own = static_cast<own_wake_t *>(std::calloc(1, sizeof(own_wake_t)));
++#endif
++    if (own == nullptr || !detector_init(&own->detector, model, len)) {
++        WW_LOGE("own detector not usable: the SDK's alone");
++        std::free(own);
++        return false;
++    }
++    r->own = own;
++    clear_stream(r);
++    return true;
++}
++
+ void ww_runner_destroy(ww_runner_t *r)
+ {
+     if (r != nullptr) {

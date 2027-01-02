@@ -1,5 +1,5 @@
 diff --git a/esp32/components/muse/muse_audio.c b/esp32/components/muse/muse_audio.c
-index 3df5600..468a6b1 100644
+index 3df5600..b09cd7d 100644
 --- a/esp32/components/muse/muse_audio.c
 +++ b/esp32/components/muse/muse_audio.c
 @@ -15,8 +15,11 @@
@@ -14,7 +14,7 @@ index 3df5600..468a6b1 100644
  #include <stdlib.h>
  #include <string.h>
  
-@@ -605,6 +608,229 @@ void muse_audio_loopback_test(int volume)
+@@ -605,6 +608,235 @@ void muse_audio_loopback_test(int volume)
      muse_audio_set_volume(muse_settings_volume());
  }
  
@@ -50,7 +50,8 @@ index 3df5600..468a6b1 100644
 + * the green ring for as long as it lasts. No call starts meanwhile. */
 +#define BENCH_REC (BENCH_IN + BENCH_OUT)
 +#define BENCH_SCORES (BENCH_REC / 480)      /* the detector's, one each 30 ms */
-+enum { REC_OFF, REC_ARMED, REC_ON };
++enum { REC_OFF, REC_ARMED, REC_ON, REC_DONE };    /* done: still no calls until bench.end, or 10 minutes */
++static int64_t s_rec_done_us;
 +static atomic_int s_rec;
 +static atomic_uint s_rec_at;
 +static uint8_t *s_rec_scores;
@@ -67,6 +68,10 @@ index 3df5600..468a6b1 100644
 +bool muse_bench_wake(void)
 +{
 +    int r = atomic_load(&s_rec);
++    if (r == REC_DONE && esp_timer_get_time() - s_rec_done_us > 600 * 1000000LL) {
++        atomic_store(&s_rec, REC_OFF);
++        r = REC_OFF;
++    }
 +    if (r == REC_OFF) return false;
 +    ESP_LOGI(TAG, "bench wake %s %u", r == REC_ARMED ? "starts" : "at", (unsigned)atomic_load(&s_rec_at));
 +    if (r == REC_ARMED) rec_start();
@@ -92,7 +97,8 @@ index 3df5600..468a6b1 100644
 +    for (size_t i = 0; i < n && at < BENCH_REC; i++) s_bench_in[at++] = to_ulaw(mono[i]);
 +    atomic_store(&s_rec_at, at);
 +    if (at < BENCH_REC) return;
-+    atomic_store(&s_rec, REC_OFF);
++    s_rec_done_us = esp_timer_get_time();
++    atomic_store(&s_rec, REC_DONE);
 +    muse_mic_ring_set(false);
 +    ESP_LOGI(TAG, "bench rec done");
 +}
@@ -140,7 +146,7 @@ index 3df5600..468a6b1 100644
 +        printf("@bench rec %s\n", w[3] ? "on" : "armed");
 +    } else if (!strcmp(w, "rec?")) {
 +        int r = atomic_load(&s_rec);
-+        printf("@bench rec %s %u of %u\n", r == REC_ON ? "on" : r ? "armed" : "off", (unsigned)atomic_load(&s_rec_at), (unsigned)BENCH_REC);
++        printf("@bench rec %s %u of %u\n", r == REC_ON ? "on" : r == REC_ARMED ? "armed" : "off", (unsigned)atomic_load(&s_rec_at), (unsigned)BENCH_REC);
 +    } else if (!strncmp(w, "scores=", 7)) {   /* 1000 from there on, 0-255 in hex */
 +        if (!s_rec_scores) return false;
 +        size_t at = strtoul(w + 7, NULL, 10);
@@ -244,7 +250,7 @@ index 3df5600..468a6b1 100644
  esp_err_t muse_audio_read(int16_t *mono, size_t frames)
  {
      if (!ensure_open()) {
-@@ -620,6 +846,8 @@ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
+@@ -620,6 +852,8 @@ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
              if (muse_board->mic_read(mono, n) != ESP_OK) return ESP_FAIL;
          } else if (read_input(n) != ESP_OK) {
              return ESP_FAIL;
@@ -253,7 +259,7 @@ index 3df5600..468a6b1 100644
          }
          for (size_t i = 0; i < n; i++) {
              float x = direct ? (float)mono[i] * s_mic_scale
-@@ -630,6 +858,7 @@ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
+@@ -630,6 +864,7 @@ esp_err_t muse_audio_read(int16_t *mono, size_t frames)
              s_hpf_y1 = y;
              mono[i] = (int16_t)(y > 32767 ? 32767 : (y < -32768 ? -32768 : y));
          }
@@ -261,7 +267,7 @@ index 3df5600..468a6b1 100644
          muse_mirror_audio_capture(mono, n);
          mono += n;
          frames -= n;
-@@ -678,6 +907,7 @@ void muse_audio_write_drop(void)
+@@ -678,6 +913,7 @@ void muse_audio_write_drop(void)
  esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
  {
      bool mirror_only = muse_mirror_audio_playback(mono, frames);
