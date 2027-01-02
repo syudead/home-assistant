@@ -36,6 +36,7 @@ WebSocket 1本で、文字のメッセージは JSON、バイナリは 16ビッ�
 | `test` `tested` | `mode`、`heard` `scores` など | 「聞こえ方を調べる」の始めと終わり。間に届いた音を `/data/voice/test-<mode>.pcm` に残し、3日で消す |
 | `test-sound` | `mode` | その音を求める。`test-sound`(`bytes`)のあとに音が届く |
 | `recent` | | 最近の呼びかけ、`missed`、最後の `mic` の数字を求める。`recent` で返る。声が届かない理由を調べるときに使う |
+| `pause` | `minutes` | 試験で「Hey Muse」を流す間、通話を始めない。最長30分で、過ぎれば自分で戻る。0 ですぐ戻す。`paused` で返る |
 | `hangup` | | 通話を切る |
 | `enroll` | `index` | `index` 番目(0〜5)の声の登録を始める。このあとに音を送る |
 | `enrolled` | | その音を送り終えた |

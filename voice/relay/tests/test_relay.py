@@ -314,6 +314,23 @@ def test_anyone_can_talk_unless_asked_otherwise(state):
     scenario(state, muse, body, voices)
 
 
+def test_a_pause_keeps_calls_from_muse_and_ends_by_itself(state):
+    muse = Muse()
+
+    async def body(screen, relay):
+        await screen.send(t="pause", minutes=999)
+        assert (await screen.until("paused"))["minutes"] == 30
+        await screen.send(t="call", mode="raw", wake=False)
+        assert (await screen.until("end"))["why"] == "paused"
+        assert not muse.calls
+        screen.messages.clear()
+        await screen.send(t="pause", minutes=0)
+        await screen.until("paused")
+        await screen.call(HEY, voiced(1.5) + noise(10, 20))
+        assert (await screen.until("end"))["why"] == "answered"
+    scenario(state, muse, body)
+
+
 def test_a_faint_voice_is_made_louder(state):
     """離れた声は -50 dBFS ほどで届く。Muse には、近くの声と同じ大きさで渡す。"""
     muse = Muse()

@@ -43,6 +43,7 @@ HELD = SECOND * 5 // 2             # 何か言われるまでは送らず、こ�
 LONGEST_WAITING = SECOND * 60       # つながるまでためておく音の上限
 CALLER_DB, MOST_GAIN = -24.0, 30.0  # 呼んだ人の声がこの大きさになるように、音を大きくする。通話の間は変えない
 MODES = ("raw", "clean")             # 画面のマイクの受け取り方(audio.js の MODES)
+LONGEST_PAUSE = 30                  # pause の上限(分)
 KEEP_SOUND = 3 * 24 * 3600          # 「聞こえ方を調べる」の音を残す長さ(秒)
 AUDIBLE = 300                       # SDK と同じ、音があるとみなす大きさ
 TAIL, TAIL_ASKED, STALL, UNFINISHED = 1.5, 0.3, 6.0, 15.0   # 返事の音の終わりの決め方。watcher/one_turn.h を参照
@@ -338,6 +339,7 @@ class Relay:
     def __init__(self, link, voices):
         self.link, self.voices = link, voices
         self.calling = None
+        self.paused = 0.0       # この時刻まで、通話を始めない(pause)
         self.mic = None         # 画面のマイクの音の大きさ(mic)
         self.gain = 0.0         # 直前の呼びかけに合わせた大きさ。ボタンで始めたときに使う
         self.folder = Path(os.environ.get("VOICE_DATA") or config.state_dir())
@@ -495,7 +497,10 @@ class Relay:
                     continue
                 m = json.loads(message)
                 kind = m.get("t")
-                if kind == "call":
+                if kind == "call" and time.monotonic() < self.paused:
+                    self.note(why="paused", **detected(m))
+                    send({"t": "end", "why": "paused"})
+                elif kind == "call":
                     if self.calling or self.muse() != "ready":
                         send({"t": "end", "why": "busy", "error": "ほかの画面で通話中です" if self.calling else
                               "Muse に登録していません" if self.muse() == "unpaired" else "Muse につながっていません"})
@@ -507,6 +512,9 @@ class Relay:
                     self.calling = call
                     task = asyncio.create_task(talk(call))
                     await asyncio.sleep(0)      # 始まる前に切られると、後始末をしないまま通話中になってしまう
+                elif kind == "pause":       # 合成音声を流す試験の間、画面が反応しても Muse へ送らない。忘れても必ず戻る
+                    self.paused = time.monotonic() + 60 * min(LONGEST_PAUSE, max(0, float(m["minutes"])))
+                    send({"t": "paused", "minutes": round((self.paused - time.monotonic()) / 60, 1)})
                 elif kind == "missed":
                     self.note(why="missed", **detected(m))
                 elif kind == "mic":
