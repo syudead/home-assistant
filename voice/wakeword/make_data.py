@@ -2,6 +2,7 @@
 
   python make_data.py 声のフォルダ 出力のフォルダ --speech フォルダ ... --music フォルダ ... --noise フォルダ ... [--rooms フォルダ ...] --wake 300000 --other 600000
 
+声のフォルダに wake-ja と near-ja(日本語の合成音声)があれば、半分はそこから選ぶ。
 1つ4秒。特徴は 0〜26 を 0〜255 にした uint8。wake-*.npz の end は、言い終わった時刻(10ミリ秒単位)。
 --hard model.pt を付けると、その検出器がまちがえかけた「関係ない音」だけを残す(hard-*.npz、hardnear-*.npz)。学習し直すときに使う。
 名前に「確認」用の印(--hold で指定した割合)がついた背景は、学習に使わず held.json に残す。
@@ -114,6 +115,22 @@ def features(x):
     return np.clip(np.rint(np.asarray(out, np.float32) * (255 / 26)), 0, 255).astype(np.uint8)
 
 
+def steady(n):
+    """換気扇やパソコンのファン、マイクそのもののような、続いている雑音。いちばん大きい 0.1 秒が 1"""
+    f = np.fft.rfftfreq(n, 1 / RATE)
+    points = np.cumsum(np.random.randn(10) * 3)
+    shape = -random.uniform(0, 9) * np.log2(np.maximum(f, 60) / 60) + np.interp(np.log2(np.maximum(f, 20) / 20), np.arange(10), points)
+    s = np.fft.rfft(np.random.randn(n)) * 10 ** (shape / 20)
+    if random.random() < .3:                                # うなり
+        base = random.uniform(45, 400)
+        for k in range(1, random.randrange(2, 8)):
+            i = int(round(base * k * n / RATE))
+            if i < len(s):
+                s[i] += np.abs(s).max() * random.uniform(.5, 6)
+    x = np.fft.irfft(s, n).astype(np.float32)
+    return x / loudest(x)
+
+
 def clip(kind):
     """1つ作る。kind: wake / near / other"""
     x, end = np.zeros(LONG, np.float32), -1
@@ -126,7 +143,7 @@ def clip(kind):
     x *= floor / loudest(x)
     level = 10 ** (random.uniform(-58, -14) / 20)
     if kind != "other":
-        v = load(random.choice(SETS[kind]))
+        v = load(random.choice(SETS[kind + "-ja"] if SETS.get(kind + "-ja") and random.random() < .5 else SETS[kind]))
         v = squeeze(v, 2 ** random.uniform(-.35, .5))       # 大人の低い声から、子どもに近い高い声まで
         tail = len(v)
         v = room(v)
@@ -143,7 +160,10 @@ def clip(kind):
             cut = random.randrange(LONG)
             b[:cut] *= 0 if random.random() < .5 else 1
         x += b
-    return features(tint(x))[:FRAMES], end // 160
+    x = tint(x)
+    if random.random() < .6:                                # 声の大きさとの差が 0〜22 dB
+        x += steady(LONG) * level * 10 ** (-random.uniform(0, 22) / 20)
+    return features(x)[:FRAMES], end // 160
 
 
 def tempting(model, fs, cut=.15):
@@ -199,7 +219,7 @@ def main():
     p.add_argument("--seed", default="")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    held, sets = {}, {k: [str(f) for f in sorted((a.voices / k).glob("*.wav"))] for k in ("wake", "near")}
+    held, sets = {}, {k: [str(f) for f in sorted((a.voices / k).glob("*.wav"))] for k in ("wake", "near", "wake-ja", "near-ja")}
     for k in ("speech", "music", "noise"):
         found = [str(f) for d in getattr(a, k) for e in ("wav", "flac") for f in sorted(d.rglob(f"*.{e}"))]
         keep = [f for f in found if int(hashlib.md5(Path(f).name.encode()).hexdigest(), 16) % 1000 < a.hold * 1000]

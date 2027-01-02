@@ -82,12 +82,13 @@ def main():
     p.add_argument("--batch", type=int, default=2048)
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--wrong", type=float, default=2.0, help="反応してはいけない所の重み")
+    p.add_argument("--wake-from", type=Path, nargs="*", help="「Hey Muse」は、このフォルダのものだけを使う")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     sets = {}
     for kind in ("wake", "near", "other", "hard", "hardnear"):
-        files = sorted(f for d in a.data for f in d.glob(f"{kind}-*.npz"))
+        files = sorted(f for d in (a.wake_from if kind == "wake" and a.wake_from else a.data) for f in d.glob(f"{kind}-*.npz"))
         if not files:
             continue
         got = [np.load(f) for f in files]

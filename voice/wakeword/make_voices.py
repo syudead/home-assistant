@@ -17,12 +17,19 @@ RATE = 16000
 # 英語の読みと、日本語の読み(ヘイミューズ、ヘイ、ミューズ、ヘーミューズ)
 WAKE = ["heɪ mjˈuːz", "hˈeɪ mjˈuːz", "hˈeɪ, mjˈuːz", "hˈeɪ mjˈuːz!", "hˈeɪ mjˈuːs", "hˈɛɪ mjˈuːz",
         "heː mjˈɯːzɯ", "hˈeː mjɯːzɯ", "heɪ mjˈɯːzɯ", "hˈeɪ, mjˈɯːzɯ", "hˈeː, mjˈɯːzɯ", "heː mjˈɯːz", "heː mjˈuːzu", "hˈeː mjˈɯːdzɯ"]
+GAP = .7        # 「ヘイ」と「ミューズ」の間をあける割合
 # 似ているが、反応してはいけない言葉
 NEAR = ["heɪ mjˈuːzɪk", "hˈeɪ njˈuːz", "hˈeɪ mjˈuːt", "hˈeɪ mˈuːs", "hˈeɪ mjˈuːl", "hˈeɪ mˈɛɹi", "hˈeɪ sˈɪɹi", "hˈeɪ ɡˈuːɡəl", "əmjˈuːz", "əmjˈuːzd",
         "mjˈuːz", "mjuːzˈiəm", "mjˈuːzɪk", "hˈeɪ", "hˈeɪ jˈuː", "hˈeɪ mˈɑːm", "hˈeɪ mˈæn", "ɛkskjˈuːz mˌiː", "mˈeɪ jˈuːz", "ðeɪ jˈuːz", "weɪ jˈuːz",
         "hˈeɪ hjˈuːz", "heɪ lˈuːz", "pleɪ mjˈuːzɪk", "seɪ mjˈuː", "deɪ njˈuːz", "ɡɹeɪ mˈuːs", "hˈeɪ mˈiːt", "heː mˈinna", "heː", "heː sˈoː nanda", "mjˈɯːʑikkɯ",
         "heː mjˈɯːʑikkɯ", "mjˈɯːzɯ", "heː mˈizɯ", "hˈeː mˈoːsɯ", "heiɡˈeɴ", "heimˈeɴ", "eːɡo mjˈɯːʑikarɯ", "njˈɯːsɯ", "eː njˈɯːsɯ", "heː njˈɯːsɯ",
         "kˈeː jɯː", "sˈeːjɯː", "meːjˈɯː", "teː mjˈoː", "heː mˈitsɯ", "heisˈei", "mjˈɯːtsɯː", "heː mjˈoːʑi"]
+
+
+def edge(x):
+    """前後の無音を切る"""
+    loud = np.flatnonzero(np.abs(x) > np.abs(x).max() * .03)
+    return x[loud[0]:loud[-1] + 1]
 
 
 def save(path, x, rate):
@@ -69,7 +76,13 @@ def piper(job):
     for i in range(start, start + count):
         say = rng.choice(WAKE if kind == "wake" else NEAR)
         how = SynthesisConfig(speaker_id=i % people, length_scale=rng.uniform(.7, 1.6), noise_scale=rng.uniform(.3, .9), noise_w_scale=rng.uniform(.3, 1.1))
-        x = np.concatenate([c.audio_float_array for c in voice.synthesize(f"[[{say}]]", how)])
+        def speak(text):
+            return np.concatenate([c.audio_float_array for c in voice.synthesize(f"[[{text}]]", how)])
+        if kind == "wake" and rng.random() < GAP:       # 「ヘイ」と「ミューズ」の間をあける言い方
+            first, last = (edge(speak(t)) for t in (rng.choice(["hˈeɪ", "hˈeː", "heɪ"]), rng.choice(["mjˈuːz", "mjˈɯːzɯ", "mjˈuːzu"])))
+            x = np.concatenate([first, np.zeros(int(rng.uniform(.03, .6) * voice.config.sample_rate), np.float32), last])
+        else:
+            x = speak(say)
         save(out / kind / f"p{i % people:03d}-{i}.wav", x, voice.config.sample_rate)
     return count
 
@@ -95,16 +108,18 @@ def main():
     p.add_argument("--piper")
     p.add_argument("--kokoro", nargs=2)
     p.add_argument("--count", type=int, default=40000)
+    p.add_argument("--start", type=int, default=0, help="この番号から。前に作ったものに足すとき")
+    p.add_argument("--kinds", nargs="*", default=["wake", "near"])
     p.add_argument("--workers", type=int, default=12)
     a = p.parse_args()
     for kind in ("wake", "near"):
         (a.out / kind).mkdir(parents=True, exist_ok=True)
     step, jobs = 250, []
-    for kind in ("wake", "near"):
+    for kind in a.kinds:
         if a.piper:
-            jobs += [(piper, (a.piper, a.out, kind, i, step)) for i in range(0, a.count, step)]
+            jobs += [(piper, (a.piper, a.out, kind, i, step)) for i in range(a.start, a.start + a.count, step)]
         if a.kokoro:
-            jobs += [(kokoro, (*a.kokoro, a.out, kind, i, step)) for i in range(0, a.count // 3, step)]
+            jobs += [(kokoro, (*a.kokoro, a.out, kind, i, step)) for i in range(a.start, a.start + a.count // 3, step)]
     with ProcessPoolExecutor(a.workers) as pool:
         left = [pool.submit(f, job) for f, job in jobs]
         for n, one in enumerate(left):

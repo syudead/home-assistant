@@ -8,7 +8,7 @@ SDK の検出器は英語の合成音声だけで学習されていて、テレ�
 
 必要なもの: Python 3.12、torch(CUDA)、numpy、scipy、soundfile、pymicro-features、piper-tts、kokoro-onnx。
 
-使う音: [Piper の LibriTTS-R](https://huggingface.co/rhasspy/piper-voices)(CC BY 4.0)、[Kokoro](https://github.com/thewh1teagle/kokoro-onnx)(Apache-2.0)、[FLEURS](https://huggingface.co/datasets/google/fleurs)(CC BY 4.0)、[LibriSpeech](https://www.openslr.org/12)(CC BY 4.0)、[MUSAN](https://www.openslr.org/17)(CC BY 4.0)、[部屋の響き](https://www.openslr.org/28)(Apache-2.0)。
+使う音: [Piper の LibriTTS-R](https://huggingface.co/rhasspy/piper-voices)(CC BY 4.0)、[Irodori-TTS](https://github.com/Aratako/Irodori-TTS)(MIT。声の見本は使わず、実在の人の声はまねない)、[Kokoro](https://github.com/thewh1teagle/kokoro-onnx)(Apache-2.0)、[FLEURS](https://huggingface.co/datasets/google/fleurs)(CC BY 4.0)、[LibriSpeech](https://www.openslr.org/12)(CC BY 4.0)、[MUSAN](https://www.openslr.org/17)(CC BY 4.0)、[部屋の響き](https://www.openslr.org/28)(Apache-2.0)。
 
 家の人の録音は学習に使わない。Windows の声と FLEURS の test も、比べるときだけに使う。
 
