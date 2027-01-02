@@ -3,6 +3,7 @@
   python make_data.py 声のフォルダ 出力のフォルダ --speech フォルダ ... --music フォルダ ... --noise フォルダ ... --wake 300000 --other 600000
 
 1つ4秒。特徴は 0〜26 を 0〜255 にした uint8。wake-*.npz の end は、言い終わった時刻(10ミリ秒単位)。
+--hard model.pt を付けると、その検出器がまちがえかけた「関係ない音」だけを残す(hard-*.npz、hardnear-*.npz)。学習し直すときに使う。
 名前に「確認」用の印(--hold で指定した割合)がついた背景は、学習に使わず held.json に残す。
 """
 import argparse
@@ -114,7 +115,7 @@ def clip(kind):
         hum = hum - np.convolve(hum, np.ones(400) / 400, "same")
         x += (hum / (hum.std() + 1e-9)).astype(np.float32) * 2
     x *= floor / loudest(x)
-    level = 10 ** (random.uniform(-52, -14) / 20)
+    level = 10 ** (random.uniform(-58, -14) / 20)
     if kind != "other":
         v = load(random.choice(SETS[kind]))
         v = squeeze(v, 2 ** random.uniform(-.35, .5))       # 大人の低い声から、子どもに近い高い声まで
@@ -136,8 +137,25 @@ def clip(kind):
     return features(tint(x))[:FRAMES], end // 160
 
 
+def tempting(model, fs, cut=.15):
+    """検出器の値(3つの平均)が cut を超えるものだけを残す"""
+    import torch
+    from train import Detector
+    torch.set_num_threads(1)
+    if "detector" not in SETS:
+        saved = torch.load(model, map_location="cpu")
+        SETS["detector"] = Detector(saved["width"])
+        SETS["detector"].load_state_dict(saved["state"])
+        SETS["detector"].eval()
+    with torch.no_grad():
+        x = torch.from_numpy(np.stack(fs)).float().transpose(1, 2)
+        y = torch.cat([torch.sigmoid(SETS["detector"](c)) for c in x.split(100)])
+        top = torch.nn.functional.avg_pool1d(y[:, None], 3, 1)[:, 0].max(1).values.numpy()
+    return [f for f, t in zip(fs, top) if t > cut]
+
+
 def work(job):
-    kind, out, number, count, sets, seed = job
+    kind, out, number, count, sets, seed, hard = job
     SETS.update(sets)
     random.seed(seed)
     np.random.seed(seed % 2 ** 32)
@@ -147,6 +165,11 @@ def work(job):
         if len(f) == FRAMES:
             fs.append(f)
             ends.append(end)
+    if hard:
+        fs = tempting(hard, fs)
+        if fs:
+            np.savez(out / f"{'hard' if kind == 'other' else 'hardnear'}-{number:04d}.npz", x=np.stack(fs), end=np.full(len(fs), -1, np.int16))
+        return len(fs)
     np.savez(out / f"{kind}-{number:04d}.npz", x=np.stack(fs), end=np.array(ends, np.int16))
     return count
 
@@ -162,6 +185,8 @@ def main():
     p.add_argument("--other", type=int, default=600000)
     p.add_argument("--hold", type=float, default=.1)
     p.add_argument("--workers", type=int, default=28)
+    p.add_argument("--hard", help="まちがえかけた音だけを残すときの model.pt")
+    p.add_argument("--seed", default="")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     held, sets = {}, {k: [str(f) for f in sorted((a.voices / k).glob("*.wav"))] for k in ("wake", "near")}
@@ -171,11 +196,13 @@ def main():
         held[k], sets[k] = keep, sorted(set(found) - set(keep))
     (a.out / "held.json").write_text(json.dumps(held))
     print({k: len(v) for k, v in sets.items()}, "確認用", {k: len(v) for k, v in held.items()}, flush=True)
-    jobs = [(k, a.out, i, 2000, sets, int(hashlib.md5(f"{k}{i}".encode()).hexdigest()[:8], 16)) for k in ("wake", "near", "other") for i in range(-(-getattr(a, k) // 2000))]
+    jobs = [(k, a.out, i, 2000, sets, int(hashlib.md5(f"{a.seed}{k}{i}".encode()).hexdigest()[:8], 16), a.hard) for k in ("wake", "near", "other") for i in range(-(-getattr(a, k) // 2000))]
     with ProcessPoolExecutor(a.workers) as pool:
-        for n, _ in enumerate(pool.map(work, jobs)):
+        total = 0
+        for n, got in enumerate(pool.map(work, jobs)):
+            total += got
             if n % 20 == 0:
-                print(n, "/", len(jobs), flush=True)
+                print(n, "/", len(jobs), "残した数", total, flush=True)
 
 
 if __name__ == "__main__":

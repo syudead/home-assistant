@@ -1,6 +1,6 @@
 """「Hey Muse」の検出器を学習し、端末で動かす重みを書き出す。
 
-  python train.py データのフォルダ 出力のフォルダ [--width 80] [--steps 40000]
+  python train.py 出力のフォルダ データのフォルダ ... [--width 80] [--steps 40000]
 
 入力は 10ミリ秒ごとの40本の特徴、出力は 30ミリ秒ごとの1つの値。未来の音は使わないので、そのまま順に流して使える。
 """
@@ -75,8 +75,8 @@ def export(model, path):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("data", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("data", type=Path, nargs="+", help="make_data.py の出力。いくつでも")
     p.add_argument("--width", type=int, default=80)
     p.add_argument("--steps", type=int, default=40000)
     p.add_argument("--batch", type=int, default=2048)
@@ -86,14 +86,20 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     sets = {}
-    for kind in ("wake", "near", "other"):
-        files = sorted(a.data.glob(f"{kind}-*.npz"))
+    for kind in ("wake", "near", "other", "hard", "hardnear"):
+        files = sorted(f for d in a.data for f in d.glob(f"{kind}-*.npz"))
+        if not files:
+            continue
         got = [np.load(f) for f in files]
         sets[kind] = (torch.from_numpy(np.concatenate([g["x"] for g in got])), torch.from_numpy(np.concatenate([g["end"] for g in got]).astype(np.int64)))
         if dev == "cuda" and sets[kind][0].numel() < 11e9:
             sets[kind] = tuple(t.to(dev) for t in sets[kind])
         print(kind, tuple(sets[kind][0].shape), sets[kind][0].device, flush=True)
     share = {"wake": a.batch * 3 // 8, "near": a.batch // 8, "other": a.batch // 2}
+    if "hard" in sets:          # 前の検出器がまちがえかけた音を、半分混ぜる
+        share |= {"other": a.batch // 4, "hard": a.batch // 4}
+    if "hardnear" in sets:
+        share |= {"near": a.batch // 16, "hardnear": a.batch // 16}
     test = {k: 2000 if len(v[0]) > 20000 else len(v[0]) // 10 for k, v in sets.items()}       # 終わりのほうは、学習に使わない
     model = Detector(a.width).to(dev)
     print("重みの数", sum(q.numel() for q in model.parameters()), flush=True)
