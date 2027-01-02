@@ -46,8 +46,23 @@ def save(path, x, rate):
         w.writeframes(x.tobytes())
 
 
+def one_thread():
+    """onnxruntime は1プロセスで全部のコアを使おうとするので、1本に抑える"""
+    import onnxruntime as ort
+    if getattr(ort, "calm", False):
+        return
+    real, ort.calm = ort.InferenceSession, True
+
+    def start(path, sess_options=None, **k):
+        o = sess_options or ort.SessionOptions()
+        o.intra_op_num_threads = o.inter_op_num_threads = 1
+        return real(path, sess_options=o, **k)
+    ort.InferenceSession = start
+
+
 def piper(job):
     model, out, kind, start, count = job
+    one_thread()
     from piper import PiperVoice, SynthesisConfig
     voice, rng = PiperVoice.load(model), random.Random(f"{kind}{start}")
     people = voice.config.num_speakers
@@ -61,6 +76,7 @@ def piper(job):
 
 def kokoro(job):
     model, voices, out, kind, start, count = job
+    one_thread()
     from kokoro_onnx import Kokoro
     k, rng = Kokoro(model, voices), random.Random(f"k{kind}{start}")
     names = sorted(k.get_voices())
@@ -68,7 +84,7 @@ def kokoro(job):
         # 2人の声を混ぜて、声の種類を増やす
         a, b, t = rng.choice(names), rng.choice(names), rng.choice([0, 0, .3, .5])
         style = k.get_voice_style(a) * (1 - t) + k.get_voice_style(b) * t
-        x, rate = k.create(rng.choice(WAKE if kind == "wake" else NEAR), voice=style, speed=rng.uniform(.65, 1.4), is_phonemes=True)
+        x, rate = k.create(rng.choice(WAKE if kind == "wake" else NEAR).replace("ʑ", "ʥ"), voice=style, speed=rng.uniform(.65, 1.4), is_phonemes=True)
         save(out / kind / f"k-{i}.wav", x, rate)
     return count
 
