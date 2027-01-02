@@ -126,6 +126,14 @@ export async function startVoice({ store, standby }) {
       })),
       s.only ? el("div", { class: "field" }, el("div", {}, "判定の厳しさ"), level) : null,
       ...s.voices.map((v) => row(v.name, button("削除", () => confirm(`「${v.name}」の声を削除しますか?`) && voice.remove(v.id), { class: "danger", "data-key": `remove-${v.id}` }))),
+      ...(voice.on ? [
+        voice.microphones.length > 1
+          ? el("div", { class: "field" }, el("div", {}, "マイク"), el("div", { class: "stack tall" }, voice.microphones.map((name) =>
+            button(name, () => voice.pick(name), { "aria-pressed": String(name === voice.microphone), "data-key": `mic-${name}` }))))
+          : row("マイク", el("span", { class: "sub" }, voice.microphone)),
+        el("div", { class: "level", id: "meter", role: "img", "aria-label": "マイクの音の大きさ" }, el("i")),
+        el("div", { class: "sub note" }, "使いたいマイクを指で軽くこすって、棒が大きく動けば、そのマイクの音が入っています"),
+      ] : []),
       row("雑音を消す", toggle("雑音を消す", voice.mode === "clean", (on) => voice.use(on ? "clean" : "raw"))),
       row("聞こえ方を調べる", button("始める", compare, { "data-key": "compare", disabled: !voice.on || !voice.wake || !!muse() || !!comparing })),
       el("div", { class: "sub note" }, "テレビをつけたまま、「Hey Muse」を10回言って比べます。その間の音は NAS に残り、3日で消えます"),
@@ -151,7 +159,7 @@ export async function startVoice({ store, standby }) {
     const loud = level > Math.max(0.004, step.floor * LOUD);
     if (!loud) step.floor += (level - step.floor) * 0.1;
     if (loud) { step.spoke += 1; step.quiet = now; }
-    const bar = $("voices").querySelector(".level i");
+    const bar = $("voices").querySelector(".say .level i");
     if (bar) bar.style.width = `${Math.min(100, Math.max(0, (Math.log10(level + 1e-6) + 3) * 45))}%`;
     if ((step.spoke > 15 && now - step.quiet > PAUSE_MS) || now - step.at > LONGEST_MS) { step.sent = true; voice.enrolled(); }
   });
@@ -162,8 +170,13 @@ export async function startVoice({ store, standby }) {
     else { step = { naming: true }; renderPage(); }
   });
 
-  function open() { done = false; $("voices").hidden = false; renderPage(); }
-  function close() { stopStep(); voice.stopCompare(); comparing = compared = null; $("voices").hidden = true; }
+  voice.addEventListener("meter", ({ detail: db }) => {
+    const bar = $("meter")?.firstElementChild;
+    if (bar) bar.style.width = `${Math.min(100, Math.max(0, (db + 80) * 1.4))}%`;
+  });
+
+  function open() { done = false; voice.metering = true; $("voices").hidden = false; renderPage(); }
+  function close() { stopStep(); voice.stopCompare(); comparing = compared = null; voice.metering = false; $("voices").hidden = true; }
   settings.onclick = open;
 
   voice.addEventListener("change", show);

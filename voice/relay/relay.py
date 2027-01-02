@@ -64,7 +64,8 @@ def detected(m):
 def microphone(m):
     """画面のマイクの音の大きさ(dBFS)と、ブラウザの音の設定。"""
     mode = {"mode": m["mode"]} if m.get("mode") in MODES else {}
-    return mode | {k: round(m[k], 1) for k in ("room", "loudest", "gain", "echo", "noise", "auto", "rate") if isinstance(m.get(k), (int, float))}
+    label = {"label": m["label"][:80]} if isinstance(m.get("label"), str) else {}
+    return mode | label | {k: round(m[k], 1) for k in ("room", "loudest", "gain", "echo", "noise", "auto", "rate") if isinstance(m.get(k), (int, float))}
 
 
 class Microphone:

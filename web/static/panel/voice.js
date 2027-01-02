@@ -19,11 +19,15 @@ export class Voice extends EventTarget {
   #retry = 1000;
   #test = null;      // 聞こえ方を調べている間だけ
   mode = MODES[localStorage.getItem("mic-mode")] ? localStorage.getItem("mic-mode") : "raw";
+  wanted = localStorage.getItem("mic-label") ?? "";   // 選んだマイクの名前
+  microphones = [];  // つながっているマイクの名前
+  metering = false;  // 画面に音の大きさを出している間だけ true
 
   constructor({ audio = Audio, wakeWord = WakeWord } = {}) {
     super();
     this.audio = new audio((x, rate) => this.#hear(x, rate), (reason) => this.#stopped(reason));
     this.WakeWord = wakeWord;
+    navigator.mediaDevices?.addEventListener?.("devicechange", () => this.plugged());
   }
 
   get calling() { return this.#calling; }
@@ -68,13 +72,35 @@ export class Voice extends EventTarget {
   async #open(mode) {
     this.gain = new Gain(MODES[mode].voice);
     this.rate = undefined;
-    await this.audio.start(mode);
+    await this.audio.start(mode, this.wanted);
+    this.microphones = (await this.audio.microphones()).map((d) => d.label);
+  }
+
+  get microphone() { return this.audio.label; }
+
+  // 別のマイクにする。つないだときと外したときも、選んであるマイクに合わせる
+  async pick(label) {
+    this.wanted = label;
+    localStorage.setItem("mic-label", label);
+    await this.#reopen();
+  }
+  async plugged() {
+    if (!this.on || this.#test || this.#enrolling) return;
+    const now = (await this.audio.microphones()).map((d) => d.label);
+    if (now.join("\n") === this.microphones.join("\n")) return;
+    this.microphones = now;
+    if (now.includes(this.wanted) ? this.microphone !== this.wanted : !now.includes(this.microphone)) await this.#reopen();
+    this.#emit("change");
   }
 
   // マイクの受け取り方を変える
   async use(mode) {
     this.mode = mode;
     localStorage.setItem("mic-mode", mode);
+    await this.#reopen();
+  }
+
+  async #reopen() {
     this.#emit("change");
     if (!this.on) return;
     this.hangup();
@@ -190,7 +216,7 @@ export class Voice extends EventTarget {
     const now = performance.now();
     if (now - (this.reported ?? 0) < REPORT_MS) return;
     this.reported = now;
-    this.#send({ t: "mic", mode: this.mode, room: this.gain.room, loudest: this.loudest, gain: this.gain.db, ...this.audio.settings });
+    this.#send({ t: "mic", mode: this.mode, label: this.microphone, room: this.gain.room, loudest: this.loudest, gain: this.gain.db, ...this.audio.settings });
     this.loudest = undefined;
   }
 
@@ -204,6 +230,7 @@ export class Voice extends EventTarget {
       }
     }
     this.#report(raw);
+    if (this.metering) this.#emit("meter", decibels(raw));
     const x = this.gain.run(raw);
     if (this.rate !== rate) {
       this.rate = rate;

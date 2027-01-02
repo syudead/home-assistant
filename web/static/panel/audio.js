@@ -110,12 +110,19 @@ export class Audio {
   // onBlock(音, 標本化周波数) は約 20 ミリ秒ごと、onStop(理由) は続けられなくなったときに呼ぶ
   constructor(onBlock, onStop) { Object.assign(this, { onBlock, onStop }); }
 
-  async start(mode) {
+  // label は使うマイクの名前。つながっていなければ、ブラウザが選んだものを使う。Safari の deviceId は開くたびに変わるので、名前で覚える
+  async start(mode, label = "") {
     if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("https:// のアドレスで開くと声を使えます");
     if (!self.AudioWorkletNode) throw new Error("この iPadOS では声を使えません");
     try {
       const { voice, ...processing } = MODES[mode];
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { ...processing, channelCount: 1 } });
+      const open = (more) => navigator.mediaDevices.getUserMedia({ audio: { ...processing, channelCount: 1, ...more } });
+      this.stream = await open();
+      const wanted = label && label !== this.label && (await this.microphones()).find((d) => d.label === label);
+      if (wanted) {       // 名前は、一度マイクを開くまで分からない
+        this.stream.getTracks().forEach((t) => t.stop());
+        try { this.stream = await open({ deviceId: { exact: wanted.deviceId } }); } catch { this.stream = await open(); }
+      }
     } catch (err) {
       throw new Error(err.name === "NotAllowedError" ? "マイクの使用が許可されていません" : "マイクを使えません");
     }
@@ -128,7 +135,12 @@ export class Audio {
       mic.connect(this.context.destination); // つながないと動かないブラウザがある。出るのは無音
       this.speaker.connect(this.context.destination);
       this.at = performance.now();
-      mic.port.onmessage = ({ data }) => { this.at = performance.now(); this.onBlock(data, this.context.sampleRate); };
+      const { context } = this;
+      mic.port.onmessage = ({ data }) => {
+        if (context !== this.context) return;      // 止めたあとに届いた分
+        this.at = performance.now();
+        this.onBlock(data, context.sampleRate);
+      };
       this.fromMuse = new Resampler(24000, this.context.sampleRate);
       this.context.resume();
       this.stream.getAudioTracks()[0].addEventListener("ended", () => this.fail("マイクが止まりました"));
@@ -146,6 +158,12 @@ export class Audio {
   // 触るまで音を使えないブラウザがある
   resume() { this.context?.resume(); }
   get blocked() { return this.context?.state === "suspended"; }
+  get label() { return this.stream?.getAudioTracks()[0]?.label ?? ""; }
+  async microphones() {
+    const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.label);
+    return all.filter((d, i) => all.findIndex((o) => o.label === d.label) === i);
+  }
+
   // ブラウザが頼んだとおりに音を渡しているかを、あとで調べるため
   get settings() {
     const { echoCancellation, noiseSuppression, autoGainControl } = this.stream?.getAudioTracks()[0]?.getSettings() ?? {};

@@ -88,6 +88,30 @@ const tests = {
     assert.equal(t.calls().length, 0);
     await until("また待ち受ける", () => t.page.locator('#mic[aria-label="話す"]').isVisible());
   },
+  // つないだマイクを選べて、選んだものを覚え、外れたら残ったものを使う
+  async microphone(t) {
+    await t.page.click("#settings");
+    await t.page.getByLabel("「Hey Muse」を聞く").click();
+    const pressed = () => t.page.locator('[data-key^="mic-"][aria-pressed="true"]').textContent();
+    const names = await until("一覧", async () => { const n = await t.page.locator('[data-key^="mic-"]').allTextContents(); return n.length > 1 && n; });
+    const other = names.find((n) => !n.includes("Default") && !n.includes("1"));
+    await t.page.locator(`[data-key="mic-${other}"]`).click();
+    await until("選んだ", async () => await pressed() === other);
+    await until("棒が動く", () => t.page.evaluate(() => parseFloat(document.querySelector("#meter i").style.width) > 0));
+    await t.shot("microphone");
+    await t.page.reload();
+    await sleep(3000);
+    await t.page.click("#settings");
+    await until("覚えている", async () => await pressed() === other);
+    await t.page.evaluate((gone) => {
+      const list = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
+      navigator.mediaDevices.enumerateDevices = async () => (await list()).filter((d) => d.label !== gone);
+      const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = (c) => open(c);
+      navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+    }, other);
+    await until("外れた", async () => await pressed() !== other);
+  },
   // 中継が止まっても家電は動かせて、戻ればつながり直す。押して話せる
   async lost(t) {
     await t.enable();
