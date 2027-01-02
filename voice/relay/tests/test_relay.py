@@ -85,7 +85,7 @@ class Screen:
             await asyncio.sleep(max(0, began + (i + CHUNK) / RATE / 2 - time.monotonic()))
 
     async def call(self, before, pcm, wake=True):
-        await self.send(t="call", wake=wake, before=len(before), latency=0.1)
+        await self.send(t="call", mode="raw", wake=wake, before=len(before), latency=0.1)
         if before:
             await self.ws.send(before)
         await self.speak(pcm, until="end")
@@ -321,11 +321,16 @@ def test_a_faint_voice_is_made_louder(state):
     async def body(screen, relay):
         await screen.call(noise(0.8, 4) + voiced(0.8, level=60), noise(0.5, 4) + voiced(1.5, level=60, hz=170) + noise(10, 4))
         assert (await screen.until("end"))["why"] == "answered"
+        assert "error" not in screen.last("end")
+        screen.messages.clear()
+        await screen.send(t="call", wake=False)         # mode を送らないのは、前の版の画面
+        await screen.send(t="hangup")
+        assert "古い版" in (await screen.until("end"))["error"]
         await screen.send(t="missed", score=0.05, rise=3.2, room=-60)
         await screen.send(t="mic", room=-80.04, loudest=-50, gain=22, echo=False, text="x")
         await screen.send(t="recent")
         m = await screen.until("recent")
-        assert [r["why"] for r in m["recent"]] == ["answered", "missed"]
+        assert [r["why"] for r in m["recent"]] == ["answered", "hung up", "missed"]
         await screen.send(t="test", mode="raw")
         await screen.ws.send(b"\1\2" * 100)
         await screen.send(t="tested", mode="raw", heard=3, scores=[0.1, 0.5], room=-70, loudest=-40, gain=12)

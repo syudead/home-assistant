@@ -475,6 +475,8 @@ class Relay:
                 self.note(why=why, seconds=round(time.monotonic() - began, 1),
                           gain=round(call.gain, 1), levels=call.levels and [round(v, 1) for v in call.levels],
                           match=call.score and round(call.score, 2), spoke=bool(call.turn and call.turn.spoke), **call.detected)
+                if not error and call.old_screen:       # 開いたままの画面は、自分が古いことに気づけない
+                    error = "画面が古い版です。アプリを閉じて開き直してください"
                 send({"t": "end", "why": why, **({"error": error} if error else {})})
 
         try:
@@ -501,9 +503,10 @@ class Relay:
                     room = m.get("room")
                     call = Call(self, send, clean=m.get("mode") == "clean", room=None if room is None else min(0.0, max(-100.0, float(room))), wake=bool(m.get("wake")), before=int(m.get("before", 0)),
                                 latency=min(1.0, max(0.05, float(m.get("latency", 0.2)))))
-                    call.detected = detected(m)
+                    call.detected, call.old_screen = detected(m), "mode" not in m
                     self.calling = call
                     task = asyncio.create_task(talk(call))
+                    await asyncio.sleep(0)      # 始まる前に切られると、後始末をしないまま通話中になってしまう
                 elif kind == "missed":
                     self.note(why="missed", **detected(m))
                 elif kind == "mic":
