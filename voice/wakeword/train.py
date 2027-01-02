@@ -92,8 +92,15 @@ def main():
         files = sorted(f for d in (a.wake_from if kind == "wake" and a.wake_from else a.data) for f in d.glob(f"{kind}-*.npz"))
         if not files:
             continue
-        got = [np.load(f) for f in files]
-        sets[kind] = (torch.from_numpy(np.concatenate([g["x"] for g in got])), torch.from_numpy(np.concatenate([g["end"] for g in got]).astype(np.int64)))
+        ends = [np.load(f)["end"] for f in files]      # 1つずつ読む。まとめて読むと、メモリが2倍いる
+        shape = (sum(map(len, ends)), *np.load(files[0])["x"].shape[1:])
+        # --small なら、メモリの代わりにファイルに置く(学習が終わったら消してよい)
+        x = np.memmap(a.out / f"{kind}.tmp", np.uint8, "w+", shape=shape) if a.small else np.empty(shape, np.uint8)
+        at = 0
+        for f, e in zip(files, ends):
+            x[at:at + len(e)] = np.load(f)["x"]
+            at += len(e)
+        sets[kind] = (torch.from_numpy(x), torch.from_numpy(np.concatenate(ends).astype(np.int64)))
         if dev == "cuda" and not a.small and sets[kind][0].numel() < 11e9:
             sets[kind] = tuple(t.to(dev) for t in sets[kind])
         print(kind, tuple(sets[kind][0].shape), sets[kind][0].device, flush=True)
