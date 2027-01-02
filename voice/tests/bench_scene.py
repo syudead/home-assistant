@@ -96,7 +96,8 @@ def run(a):
         for plan in sorted(a.scenes.glob("*.json")):
             if a.only and plan.stem not in a.only:
                 continue
-            pause(a.relay, 10)
+            if not a.harmless:
+                pause(a.relay, 10)
             g = 10 ** (min(a.db, 0) / 20)
             x = array.array("h", (int(v * g) for v in read(plan.with_suffix(".wav"))))
             heard, lock = array.array("h"), threading.Lock()
@@ -130,9 +131,11 @@ def run(a):
                 watcher.ask("bench.end", r"@bench end")
             (a.out / f"{plan.stem}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db, "played_at": clock}))
             print(plan.stem, "済み", flush=True)
-        (a.out / "ipad.log").write_text(json.dumps(ask(a.relay, {"t": "recent"}, "recent")["recent"]), encoding="utf-8")
+        if not a.harmless:
+            (a.out / "ipad.log").write_text(json.dumps(ask(a.relay, {"t": "recent"}, "recent")["recent"]), encoding="utf-8")
     finally:
-        pause(a.relay, 0)
+        if not a.harmless:
+            pause(a.relay, 0)
         if watcher:
             watcher.lines()
             (a.out / "watcher.log").write_text("\n".join(l for l in watcher.log if "wake" in l or "version" in l), encoding="utf-8")
@@ -149,7 +152,9 @@ def main():
     r.add_argument("scenes", type=Path)
     r.add_argument("out", type=Path)
     r.add_argument("speaker")
-    r.add_argument("--relay", required=True)
+    how = r.add_mutually_exclusive_group(required=True)
+    how.add_argument("--relay")
+    how.add_argument("--harmless", action="store_true", help="iPad が Muse へ送っても困らない(頼みごとの言葉がない)と確かめた場面だけ")
     r.add_argument("--db", type=float, default=-30)
     r.add_argument("--watcher")
     r.add_argument("--respeaker", action="store_true")
