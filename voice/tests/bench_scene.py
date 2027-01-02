@@ -1,10 +1,11 @@
 """声を出してもらわずに、呼びかけへの反応を測る。PC のスピーカーから場面を流し、Watcher と reSpeaker で同時に録る。
 
   python bench_scene.py make 場面のフォルダ テレビ代わりの声.wav 声.wav ...
-  python bench_scene.py run  場面のフォルダ 結果のフォルダ スピーカーの名前の一部 --db -30 [--watcher COM3] [--respeaker] [--only 名前 ...]
+  python bench_scene.py run  場面のフォルダ 結果のフォルダ スピーカーの名前の一部 --relay wss://.../api/voice --db -30 [--watcher COM3] [--respeaker] [--only 名前 ...]
 
 場面は46秒ずつ。calm: 呼びかけだけ / tv12 tv6 tv0: テレビ代わりの声より 12、6、0 dB 大きい呼びかけ / tvonly: テレビ代わりの声だけ。
-Watcher は録っている間と、取り出すまでの間は通話を始めない。採点は bench_score.js。音は PC の外へ出さない。
+Watcher は録っている間と、取り出すまでの間は通話を始めない。採点は bench_score.js。録音は PC の外へ出さない。
+iPad も呼びかけに反応するので、場面ごとに声の中継(relay_ws.py)を止め、止まったと確かめられなければ鳴らさない。
 """
 import argparse
 import array
@@ -71,7 +72,14 @@ def run(a):
     import sounddevice as sd
 
     sys.path.insert(0, str(Path(__file__).parent))
-    from respeaker_play import wasapi
+    from relay_ws import ask, pause
+
+    def wasapi(name, key):
+        found = [i for i, d in enumerate(sd.query_devices()) if name.lower() in d["name"].lower() and d[key] >= 1
+                 and sd.query_hostapis(d["hostapi"])["name"] == "Windows WASAPI"]
+        if not found:
+            raise SystemExit(f"{name} が見つかりません")
+        return found[0]
 
     if not 8 <= datetime.now().hour < 22:
         raise SystemExit("夜10時から朝8時までは鳴らしません")
@@ -88,6 +96,7 @@ def run(a):
         for plan in sorted(a.scenes.glob("*.json")):
             if a.only and plan.stem not in a.only:
                 continue
+            pause(a.relay, 10)
             g = 10 ** (min(a.db, 0) / 20)
             x = array.array("h", (int(v * g) for v in read(plan.with_suffix(".wav"))))
             heard, lock = array.array("h"), threading.Lock()
@@ -106,11 +115,11 @@ def run(a):
                 while not heard:
                     time.sleep(.01)
                 offset["respeaker"] = -(time.monotonic() - len(heard) / 2 / RATE)
-            sd.play(x, RATE, device=speaker, extra_settings=auto)
-            began = time.monotonic()
-            offset = {k: began + v for k, v in offset.items()}
-            offset["watcher"] = began - started
-            sd.wait()
+            with sd.RawOutputStream(samplerate=RATE, device=speaker, channels=1, dtype="int16", extra_settings=auto) as sound:
+                began, clock = time.monotonic(), time.time()
+                offset = {k: began + v for k, v in offset.items()}
+                offset["watcher"] = began - started
+                sound.write(x.tobytes())
             time.sleep(.5)
             if mic:
                 mic.stop()
@@ -119,9 +128,11 @@ def run(a):
             if watcher:
                 fetch(watcher, a.out, f"{plan.stem}.watcher")
                 watcher.ask("bench.end", r"@bench end")
-            (a.out / f"{plan.stem}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db}))
+            (a.out / f"{plan.stem}.json").write_text(json.dumps(json.loads(plan.read_text()) | {"offset": offset, "db": a.db, "played_at": clock}))
             print(plan.stem, "済み", flush=True)
+        (a.out / "ipad.log").write_text(json.dumps(ask(a.relay, {"t": "recent"}, "recent")["recent"]), encoding="utf-8")
     finally:
+        pause(a.relay, 0)
         if watcher:
             watcher.lines()
             (a.out / "watcher.log").write_text("\n".join(l for l in watcher.log if "wake" in l or "version" in l), encoding="utf-8")
@@ -138,6 +149,7 @@ def main():
     r.add_argument("scenes", type=Path)
     r.add_argument("out", type=Path)
     r.add_argument("speaker")
+    r.add_argument("--relay", required=True)
     r.add_argument("--db", type=float, default=-30)
     r.add_argument("--watcher")
     r.add_argument("--respeaker", action="store_true")
